@@ -38,7 +38,10 @@ jobs:
         run: |
           sed 's|/usr/bin/adzero|/bin/true|' apps/gateway/systemd/adzero.service > "$RUNNER_TEMP/adzero.service"
           out=$(systemd-analyze verify "$RUNNER_TEMP/adzero.service" 2>&1) || { echo "$out"; exit 1; }
-          if [ -n "$out" ]; then echo "$out"; exit 1; fi
+          echo "$out"
+          # Seuls les avertissements sur notre unité comptent (pas ceux des
+          # unités du système de la machine de CI).
+          if echo "$out" | grep -F "adzero.service"; then exit 1; fi
 
   msrv:
     name: Version minimale de Rust (1.89)
