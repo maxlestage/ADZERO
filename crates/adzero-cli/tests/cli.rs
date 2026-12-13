@@ -185,9 +185,20 @@ fn serve_bloque_et_historise() {
     let n = socket.recv(&mut buf).unwrap();
     assert_eq!(&buf[n - 4..n], &[0, 0, 0, 0]);
 
-    std::thread::sleep(Duration::from_millis(1500)); // écriture par lots
-    let _ = child.kill();
-    let _ = child.wait();
+    // Arrêt comme le ferait systemd : SIGTERM, puis les dernières détections
+    // sont écrites avant la sortie.
+    let term = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(term.success());
+    let status = child.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    assert!(
+        lines
+            .map_while(Result::ok)
+            .any(|l| l.contains("arrêté proprement"))
+    );
     let history = db.ok(&["history"]);
     assert!(history.contains("Requête publicitaire"), "{history}");
     assert!(history.contains("x.ads.example.com"));

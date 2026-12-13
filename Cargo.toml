@@ -18,7 +18,8 @@ adzero-dns = { path = "crates/adzero-dns" }
 adzero-network = { path = "crates/adzero-network" }
 adzero-update = { path = "crates/adzero-update" }
 
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
+ctrlc = { version = "3.5", features = ["termination"] }
 getrandom = "0.4"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

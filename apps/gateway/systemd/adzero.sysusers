@@ -1,0 +1,2 @@
+# Utilisateur système du service ADZERO (systemd-sysusers).
+u adzero - "ADZERO" /var/lib/adzero

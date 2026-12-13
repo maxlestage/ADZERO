@@ -29,6 +29,17 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  gateway:
+    name: Unité systemd de la passerelle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: systemd-analyze verify
+        run: |
+          sed 's|/usr/bin/adzero|/bin/true|' apps/gateway/systemd/adzero.service > "$RUNNER_TEMP/adzero.service"
+          out=$(systemd-analyze verify "$RUNNER_TEMP/adzero.service" 2>&1) || { echo "$out"; exit 1; }
+          if [ -n "$out" ]; then echo "$out"; exit 1; fi
+
   msrv:
     name: Version minimale de Rust (1.89)
     runs-on: ubuntu-latest

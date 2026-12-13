@@ -8,7 +8,8 @@ use std::error::Error;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
@@ -94,22 +95,33 @@ enum Command {
 #[derive(clap::Args)]
 struct ServeArgs {
     /// Adresse d'écoute, UDP et TCP.
-    #[arg(long, default_value = "0.0.0.0:53")]
+    #[arg(long, env = "ADZERO_LISTEN", default_value = "0.0.0.0:53")]
     listen: SocketAddr,
     /// Résolveur amont, par exemple le routeur : 192.168.1.1 (port 53 par défaut).
-    #[arg(long, value_parser = parse_dns_server)]
+    #[arg(long, env = "ADZERO_UPSTREAM", value_parser = parse_dns_server)]
     upstream: SocketAddr,
-    /// Liste locale de domaines publicitaires (hosts, domaines ou Adblock) ; répétable.
-    #[arg(long = "ads", value_name = "FICHIER")]
+    /// Liste locale de domaines publicitaires (hosts, domaines ou Adblock) ;
+    /// répétable, ou séparée par des virgules dans la variable.
+    #[arg(
+        long = "ads",
+        env = "ADZERO_ADS",
+        value_delimiter = ',',
+        value_name = "FICHIER"
+    )]
     ads: Vec<PathBuf>,
     /// Liste locale de traqueurs ; répétable.
-    #[arg(long = "trackers", value_name = "FICHIER")]
+    #[arg(
+        long = "trackers",
+        env = "ADZERO_TRACKERS",
+        value_delimiter = ',',
+        value_name = "FICHIER"
+    )]
     trackers: Vec<PathBuf>,
     /// Durée de conservation de l'historique détaillé, en jours.
-    #[arg(long, default_value_t = adzero_network::DEFAULT_RETENTION_DAYS)]
+    #[arg(long, env = "ADZERO_RETENTION_DAYS", default_value_t = adzero_network::DEFAULT_RETENTION_DAYS)]
     retention_days: u32,
     /// Intervalle de mise à jour des listes téléchargées, en heures (0 : jamais).
-    #[arg(long, default_value_t = 24)]
+    #[arg(long, env = "ADZERO_UPDATE_HOURS", default_value_t = 24)]
     update_hours: u32,
 }
 
@@ -312,12 +324,24 @@ fn run(cli: Cli) -> CliResult {
     Ok(())
 }
 
+/// La base d'une installation système de la passerelle.
+const SYSTEM_DB: &str = "/var/lib/adzero/adzero.db";
+
 fn db_path(explicit: Option<PathBuf>) -> PathBuf {
     if let Some(path) = explicit {
         return path;
     }
     if let Some(path) = std::env::var_os("ADZERO_DB") {
         return PathBuf::from(path);
+    }
+    // Installation système (paquet, service systemd).
+    // Un dossier illisible (droits de l'utilisateur adzero) compte aussi :
+    // l'ouverture expliquera comment faire.
+    let system = PathBuf::from(SYSTEM_DB);
+    match std::fs::metadata(&system) {
+        Ok(_) => return system,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return system,
+        Err(_) => {}
     }
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -329,10 +353,19 @@ fn db_path(explicit: Option<PathBuf>) -> PathBuf {
 }
 
 fn open(path: &std::path::Path, matrix: &Matrix) -> Result<Store, Box<dyn Error>> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut store = Store::open(path)?;
+    let opened = (|| -> Result<Store, Box<dyn Error>> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        Ok(Store::open(path)?)
+    })();
+    let mut store = opened.map_err(|e| -> Box<dyn Error> {
+        if path == Path::new(SYSTEM_DB) {
+            format!("{e}\n  la passerelle est installée comme service : sudo -u adzero adzero ...").into()
+        } else {
+            e
+        }
+    })?;
     store.sync_platforms(
         matrix
             .platforms()
@@ -761,9 +794,14 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
             .spawn(move || update_loop(&db, &dir, every))?;
         println!("Listes téléchargées mises à jour maintenant, puis toutes les {update_hours} h.");
     }
-    let stop = AtomicBool::new(false);
+    // SIGINT (Ctrl-C) et SIGTERM (systemd) : arrêt propre, dernières
+    // détections écrites.
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
     maintenance.run(&stop);
     server.stop();
+    println!("ADZERO arrêté proprement.");
     Ok(())
 }
 
