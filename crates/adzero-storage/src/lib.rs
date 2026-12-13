@@ -19,17 +19,18 @@ use adzero_core::{
     Action, Capabilities, Confidence, Context, Decision, Detection, DetectionKind, Device, DeviceId,
     DeviceKind, Mode, Outcome, OutcomeKind, Source, Statistics, Target,
 };
-use adzero_rules::Domain;
+use adzero_rules::{Domain, ListCategory};
 use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use thiserror::Error;
 
 /// La version du schéma que cette version d'ADZERO sait lire.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_initial.sql"),
     include_str!("../migrations/0002_device_address.sql"),
+    include_str!("../migrations/0003_list_sources.sql"),
 ];
 
 const PAUSED_UNTIL: &str = "protection.paused_until";
@@ -54,6 +55,12 @@ pub enum StoreError {
     /// Nom d'appareil invalide.
     #[error(transparent)]
     InvalidName(#[from] InvalidName),
+    /// Nom de source de liste invalide.
+    #[error("nom de liste invalide « {0} » : 1 à 32 caractères parmi a-z, 0-9 et « - »")]
+    InvalidListName(String),
+    /// Une source de ce nom existe déjà.
+    #[error("une liste s'appelle déjà « {0} »")]
+    ListExists(String),
     /// L'adresse appartient déjà à un autre appareil.
     #[error("cette adresse appartient déjà à l'appareil « {0} »")]
     AddressTaken(String),
@@ -113,6 +120,47 @@ impl DetectionRecord {
             outcome,
             blocked_host,
         }
+    }
+}
+
+/// Une source de liste de filtrage téléchargée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListSource {
+    /// Nom court (`pubs-fr`), qui nomme aussi le fichier local.
+    pub name: String,
+    /// Adresse de téléchargement.
+    pub url: String,
+    /// Catégorie.
+    pub category: ListCategory,
+    /// Source active.
+    pub enabled: bool,
+    /// Étiquette HTTP de la version en service (téléchargement conditionnel).
+    pub etag: Option<String>,
+    /// Empreinte SHA-256 de la version en service.
+    pub sha256: Option<String>,
+    /// Nombre de règles de la version en service.
+    pub rules: u64,
+    /// Date d'ajout.
+    pub created_at: UnixSeconds,
+    /// Dernière vérification.
+    pub last_checked: Option<UnixSeconds>,
+    /// Dernière installation d'une version.
+    pub last_updated: Option<UnixSeconds>,
+    /// Erreur de la dernière vérification.
+    pub last_error: Option<String>,
+}
+
+/// Vérifie un nom de source de liste : 1 à 32 caractères parmi `a-z`, `0-9`, `-`.
+pub fn validate_list_name(name: &str) -> Result<()> {
+    let ok = (1..=32).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-');
+    if ok {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidListName(name.to_owned()))
     }
 }
 
@@ -340,6 +388,145 @@ impl Store {
             params![domain.as_str(), origin, now],
         )?;
         Ok(changed > 0)
+    }
+
+    // ---- Sources de listes ----------------------------------------------
+
+    /// Ajoute une source de liste à télécharger.
+    pub fn add_list_source(
+        &self,
+        name: &str,
+        url: &str,
+        category: ListCategory,
+        now: UnixSeconds,
+    ) -> Result<()> {
+        validate_list_name(name)?;
+        let inserted = self.conn.execute(
+            "INSERT OR IGNORE INTO list_sources (name, url, category, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![name, url, category.as_str(), now],
+        )?;
+        if inserted == 0 {
+            return Err(StoreError::ListExists(name.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Les sources de listes, par nom.
+    pub fn list_sources(&self) -> Result<Vec<ListSource>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{LIST_SOURCE_COLUMNS} ORDER BY name"))?;
+        let sources = stmt
+            .query_map([], list_source_from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(sources)
+    }
+
+    /// La source `name`.
+    pub fn list_source(&self, name: &str) -> Result<Option<ListSource>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{LIST_SOURCE_COLUMNS} WHERE name = ?1"),
+                [name],
+                list_source_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Supprime la source `name` (son historique de versions est gardé).
+    pub fn remove_list_source(&self, name: &str) -> Result<()> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM list_sources WHERE name = ?1", [name])?;
+        found(changed, || format!("liste « {name} »"))
+    }
+
+    /// Active ou désactive la source `name`.
+    pub fn set_list_source_enabled(&self, name: &str, enabled: bool) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE list_sources SET enabled = ?2 WHERE name = ?1",
+            params![name, enabled],
+        )?;
+        found(changed, || format!("liste « {name} »"))
+    }
+
+    /// Note une vérification de la source `name` : sans changement si
+    /// `error` est `None`, échouée sinon.
+    pub fn record_list_check(&self, name: &str, error: Option<&str>, now: UnixSeconds) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE list_sources SET last_checked = ?2, last_error = ?3 WHERE name = ?1",
+            params![name, now, error],
+        )?;
+        found(changed, || format!("liste « {name} »"))
+    }
+
+    /// Note l'installation d'une nouvelle version de la source `name`, et
+    /// l'ajoute à l'historique des versions.
+    pub fn record_list_update(
+        &mut self,
+        name: &str,
+        sha256: &str,
+        etag: Option<&str>,
+        rules: u64,
+        now: UnixSeconds,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE list_sources
+             SET sha256 = ?2, etag = ?3, rules = ?4, last_checked = ?5, last_updated = ?5, last_error = NULL
+             WHERE name = ?1",
+            params![name, sha256, etag, signed(rules), now],
+        )?;
+        found(changed, || format!("liste « {name} »"))?;
+        tx.execute(
+            "INSERT INTO updates (component, version, installed_at, signature_ok) VALUES (?1, ?2, ?3, 0)",
+            params![format!("list:{name}"), sha256, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Note le retour de la source `name` à sa version précédente.
+    pub fn record_list_rollback(
+        &mut self,
+        name: &str,
+        sha256: &str,
+        rules: u64,
+        now: UnixSeconds,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE list_sources SET sha256 = ?2, etag = NULL, rules = ?3, last_updated = ?4 WHERE name = ?1",
+            params![name, sha256, signed(rules), now],
+        )?;
+        found(changed, || format!("liste « {name} »"))?;
+        tx.execute(
+            "UPDATE updates SET rolled_back = 1
+             WHERE id = (SELECT max(id) FROM updates WHERE component = ?1 AND rolled_back = 0)",
+            [format!("list:{name}")],
+        )?;
+        tx.execute(
+            "INSERT INTO updates (component, version, installed_at, signature_ok) VALUES (?1, ?2, ?3, 0)",
+            params![format!("list:{name}"), sha256, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Les `limit` dernières versions installées de la source `name` :
+    /// (date, empreinte SHA-256, annulée).
+    pub fn list_versions(&self, name: &str, limit: u32) -> Result<Vec<(UnixSeconds, String, bool)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT installed_at, version, rolled_back FROM updates
+             WHERE component = ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let versions = stmt
+            .query_map(params![format!("list:{name}"), limit], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(versions)
     }
 
     // ---- Pause -----------------------------------------------------------
@@ -638,6 +825,26 @@ fn found(changed: usize, what: impl FnOnce() -> String) -> Result<()> {
     } else {
         Ok(())
     }
+}
+
+const LIST_SOURCE_COLUMNS: &str = "SELECT name, url, category, enabled, etag, sha256, rules, created_at,
+                                          last_checked, last_updated, last_error
+                                   FROM list_sources";
+
+fn list_source_from_row(row: &Row<'_>) -> rusqlite::Result<ListSource> {
+    Ok(ListSource {
+        name: row.get(0)?,
+        url: row.get(1)?,
+        category: parse_column(row, 2)?,
+        enabled: row.get(3)?,
+        etag: row.get(4)?,
+        sha256: row.get(5)?,
+        rules: unsigned(row.get(6)?),
+        created_at: row.get(7)?,
+        last_checked: row.get(8)?,
+        last_updated: row.get(9)?,
+        last_error: row.get(10)?,
+    })
 }
 
 const DEVICE_COLUMNS: &str =

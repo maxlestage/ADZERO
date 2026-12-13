@@ -6,17 +6,19 @@
 
 use std::error::Error;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::sync_channel;
+use std::time::Duration;
 
 use adzero_compatibility::Matrix;
 use adzero_core::time::{format_duration, now};
 use adzero_core::{Device, DeviceId, DeviceKind};
 use adzero_network::{Config, FilterHandle, ListFile, Maintenance, Server};
 use adzero_rules::{AllowOrigin, Domain, ListCategory, RuleSet, Verdict, parse_list};
-use adzero_storage::Store;
+use adzero_storage::{ListSource, Store};
+use adzero_update::{HttpFetcher, ListDir, UpdateOutcome, check_url, rollback, update, update_all};
 use clap::{Parser, Subcommand};
 
 type CliResult = Result<(), Box<dyn Error>>;
@@ -77,28 +79,86 @@ enum Command {
     /// Reprend la protection.
     Resume,
     /// Démarre le serveur DNS filtrant de la passerelle (jusqu'à l'arrêt du processus).
-    Serve {
-        /// Adresse d'écoute, UDP et TCP.
-        #[arg(long, default_value = "0.0.0.0:53")]
-        listen: SocketAddr,
-        /// Résolveur amont, par exemple le routeur : 192.168.1.1 (port 53 par défaut).
-        #[arg(long, value_parser = parse_dns_server)]
-        upstream: SocketAddr,
-        /// Liste de domaines publicitaires (hosts, domaines ou Adblock) ; répétable.
-        #[arg(long = "ads", value_name = "FICHIER")]
-        ads: Vec<PathBuf>,
-        /// Liste de traqueurs ; répétable.
-        #[arg(long = "trackers", value_name = "FICHIER")]
-        trackers: Vec<PathBuf>,
-        /// Durée de conservation de l'historique détaillé, en jours.
-        #[arg(long, default_value_t = adzero_network::DEFAULT_RETENTION_DAYS)]
-        retention_days: u32,
-    },
+    Serve(ServeArgs),
+    /// Listes de filtrage téléchargées : sources, mises à jour, retour arrière.
+    #[command(subcommand)]
+    Lists(ListsCommand),
     /// Signale qu'une détection de l'historique était une erreur : le domaine
     /// bloqué passe sur la liste blanche.
     FalsePositive {
         /// Numéro de la détection (colonne « n° » de `adzero history`).
         id: i64,
+    },
+}
+
+#[derive(clap::Args)]
+struct ServeArgs {
+    /// Adresse d'écoute, UDP et TCP.
+    #[arg(long, default_value = "0.0.0.0:53")]
+    listen: SocketAddr,
+    /// Résolveur amont, par exemple le routeur : 192.168.1.1 (port 53 par défaut).
+    #[arg(long, value_parser = parse_dns_server)]
+    upstream: SocketAddr,
+    /// Liste locale de domaines publicitaires (hosts, domaines ou Adblock) ; répétable.
+    #[arg(long = "ads", value_name = "FICHIER")]
+    ads: Vec<PathBuf>,
+    /// Liste locale de traqueurs ; répétable.
+    #[arg(long = "trackers", value_name = "FICHIER")]
+    trackers: Vec<PathBuf>,
+    /// Durée de conservation de l'historique détaillé, en jours.
+    #[arg(long, default_value_t = adzero_network::DEFAULT_RETENTION_DAYS)]
+    retention_days: u32,
+    /// Intervalle de mise à jour des listes téléchargées, en heures (0 : jamais).
+    #[arg(long, default_value_t = 24)]
+    update_hours: u32,
+}
+
+#[derive(Subcommand)]
+enum ListsCommand {
+    /// Ajoute une source de liste à télécharger.
+    Add {
+        /// Nom court (a-z, 0-9, « - »).
+        name: String,
+        /// Adresse HTTPS de la liste.
+        url: String,
+        /// Catégorie : ads (publicités) ou trackers (traqueurs).
+        #[arg(long, default_value = "ads")]
+        category: ListCategory,
+    },
+    /// Liste les sources et l'état de leur dernière mise à jour.
+    List,
+    /// Supprime une source et ses fichiers.
+    Remove {
+        /// Nom de la source.
+        name: String,
+    },
+    /// Réactive une source.
+    Enable {
+        /// Nom de la source.
+        name: String,
+    },
+    /// Désactive une source (elle n'est plus utilisée ni mise à jour).
+    Disable {
+        /// Nom de la source.
+        name: String,
+    },
+    /// Télécharge les nouvelles versions : toutes les sources actives, ou une seule.
+    Update {
+        /// Nom de la source.
+        name: Option<String>,
+        /// Accepte une version qui a perdu plus de la moitié de ses règles.
+        #[arg(long, requires = "name")]
+        force: bool,
+    },
+    /// Remet en service la version précédente d'une liste.
+    Rollback {
+        /// Nom de la source.
+        name: String,
+    },
+    /// Historique des versions d'une liste.
+    History {
+        /// Nom de la source.
+        name: String,
     },
 }
 
@@ -215,7 +275,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> CliResult {
     let path = db_path(cli.db);
     let matrix = Matrix::builtin();
-    let store = open(&path, &matrix)?;
+    let mut store = open(&path, &matrix)?;
     let now = now();
     match cli.command {
         Command::Init => {
@@ -242,13 +302,8 @@ fn run(cli: Cli) -> CliResult {
             store.resume()?;
             println!("Protection active.");
         }
-        Command::Serve {
-            listen,
-            upstream,
-            ads,
-            trackers,
-            retention_days,
-        } => serve(store, listen, upstream, ads, trackers, retention_days)?,
+        Command::Serve(args) => serve(store, &path, args)?,
+        Command::Lists(command) => lists(&mut store, &path, command, now)?,
         Command::FalsePositive { id } => match store.report_false_positive(id, now)? {
             Some(domain) => println!("{domain} est sur la liste blanche : il ne sera plus bloqué."),
             None => println!("La détection {id} n'avait rien bloqué : rien à restaurer."),
@@ -525,6 +580,12 @@ fn rules(store: &Store, command: RulesCommand) -> CliResult {
                 } => {
                     println!("{host} : autorisé (exception de liste : {rule})");
                 }
+                Verdict::Allow {
+                    rule,
+                    origin: AllowOrigin::Essential,
+                } => {
+                    println!("{host} : autorisé (domaine essentiel au réseau : {rule})");
+                }
                 Verdict::NoMatch => println!("{host} : aucune règle, la requête passe"),
             }
         }
@@ -618,21 +679,36 @@ fn parse_dns_server(text: &str) -> Result<SocketAddr, String> {
         .map_err(|_| format!("« {text} » n'est pas une adresse (exemples : 192.168.1.1, 9.9.9.9:53)"))
 }
 
-fn serve(
-    store: Store,
-    listen: SocketAddr,
-    upstream: SocketAddr,
-    ads: Vec<PathBuf>,
-    trackers: Vec<PathBuf>,
-    retention_days: u32,
-) -> CliResult {
-    if ads.is_empty() && trackers.is_empty() {
-        return Err("aucune liste de filtrage : indiquer --ads FICHIER ou --trackers FICHIER".into());
+fn lists_dir(db: &Path) -> Result<ListDir, Box<dyn Error>> {
+    let parent = db
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    Ok(ListDir::new(parent.join("lists"))?)
+}
+
+fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
+    let ServeArgs {
+        listen,
+        upstream,
+        ads,
+        trackers,
+        retention_days,
+        update_hours,
+    } = args;
+    let sources: Vec<ListSource> = store.list_sources()?.into_iter().filter(|s| s.enabled).collect();
+    if ads.is_empty() && trackers.is_empty() && sources.is_empty() {
+        return Err(
+            "aucune liste de filtrage : indiquer --ads FICHIER ou --trackers FICHIER, \
+                    ou ajouter une source avec `adzero lists add`"
+                .into(),
+        );
     }
     if upstream == listen || (upstream.ip().is_loopback() && upstream.port() == listen.port()) {
         return Err("le résolveur amont ne peut pas être ADZERO lui-même".into());
     }
-    let lists = ads
+    let dir = lists_dir(db)?;
+    let mut lists: Vec<ListFile> = ads
         .into_iter()
         .map(|path| ListFile {
             path,
@@ -643,6 +719,12 @@ fn serve(
             category: ListCategory::Trackers,
         }))
         .collect();
+    for source in &sources {
+        lists.push(ListFile {
+            path: dir.ensure_exists(&source.name)?,
+            category: source.category,
+        });
+    }
     let filter = FilterHandle::default();
     let (records, received) = sync_channel(10_000);
     let mut maintenance = Maintenance::new(store, lists, filter.clone(), received)?;
@@ -672,8 +754,163 @@ fn serve(
         server.udp_addr()
     );
     println!("Les listes, la liste blanche, les appareils et la pause sont relus toutes les 5 s.");
+    if update_hours > 0 && !sources.is_empty() {
+        let (db, every) = (db.to_owned(), Duration::from_secs(u64::from(update_hours) * 3600));
+        std::thread::Builder::new()
+            .name("adzero-update".to_owned())
+            .spawn(move || update_loop(&db, &dir, every))?;
+        println!("Listes téléchargées mises à jour maintenant, puis toutes les {update_hours} h.");
+    }
     let stop = AtomicBool::new(false);
     maintenance.run(&stop);
     server.stop();
+    Ok(())
+}
+
+/// Met à jour les listes téléchargées, puis recommence après `every`. La
+/// passerelle relit d'elle-même les fichiers installés.
+fn update_loop(db: &Path, dir: &ListDir, every: Duration) {
+    loop {
+        match Store::open(db) {
+            Ok(mut store) => match update_all(&mut store, dir, &HttpFetcher::default(), now()) {
+                Ok(outcomes) => {
+                    for (name, outcome) in outcomes {
+                        println!("{}", describe_update(&name, &outcome));
+                    }
+                }
+                Err(e) => eprintln!("adzero : mise à jour des listes impossible : {e}"),
+            },
+            Err(e) => eprintln!("adzero : mise à jour des listes impossible : {e}"),
+        }
+        std::thread::sleep(every);
+    }
+}
+
+fn describe_update(name: &str, outcome: &UpdateOutcome) -> String {
+    match outcome {
+        UpdateOutcome::Installed {
+            rules,
+            previous_rules: 0,
+            ..
+        } => format!("{name} : installée, {rules} règles"),
+        UpdateOutcome::Installed {
+            rules,
+            previous_rules,
+            ..
+        } => format!("{name} : nouvelle version, {rules} règles (avant : {previous_rules})"),
+        UpdateOutcome::Unchanged => format!("{name} : à jour"),
+        UpdateOutcome::Rejected(r) => format!("{name} : version refusée, {r} ; la version en service reste"),
+        UpdateOutcome::Failed(e) => format!("{name} : échec, {e} ; la version en service reste"),
+    }
+}
+
+fn format_age(seconds: i64) -> String {
+    match seconds.max(0) {
+        s if s < 120 => "à l'instant".to_owned(),
+        s if s < 7200 => format!("il y a {} min", s / 60),
+        s if s < 2 * 86_400 => format!("il y a {} h", s / 3600),
+        s => format!("il y a {} j", s / 86_400),
+    }
+}
+
+fn lists(store: &mut Store, db: &Path, command: ListsCommand, now: i64) -> CliResult {
+    let dir = lists_dir(db)?;
+    let source = |store: &Store, name: &str| -> Result<ListSource, Box<dyn Error>> {
+        store
+            .list_source(name)?
+            .ok_or_else(|| format!("aucune liste « {name} » (voir `adzero lists list`)").into())
+    };
+    match command {
+        ListsCommand::Add { name, url, category } => {
+            check_url(&url)?;
+            store.add_list_source(&name, &url, category, now)?;
+            println!(
+                "Liste « {name} » ({}) ajoutée. Télécharger : adzero lists update {name}",
+                category.label()
+            );
+        }
+        ListsCommand::List => {
+            let sources = store.list_sources()?;
+            if sources.is_empty() {
+                println!("Aucune liste téléchargée. Ajouter : adzero lists add NOM https://...");
+            }
+            for s in sources {
+                let state = match (&s.last_error, s.last_updated) {
+                    (Some(e), _) => format!("dernière vérification : {e}"),
+                    (None, Some(at)) => format!("mise à jour {}", format_age(now - at)),
+                    (None, None) => "jamais téléchargée".to_owned(),
+                };
+                println!(
+                    "{:<16} {:<10} {:<9} {:>8} règles  {state}",
+                    s.name,
+                    s.category.label(),
+                    if s.enabled { "active" } else { "inactive" },
+                    s.rules
+                );
+                println!("{:<16} {}", "", s.url);
+            }
+        }
+        ListsCommand::Remove { name } => {
+            store.remove_list_source(&name)?;
+            dir.remove(&name)?;
+            println!("Liste « {name} » supprimée.");
+        }
+        ListsCommand::Enable { name } => {
+            store.set_list_source_enabled(&name, true)?;
+            println!("Liste « {name} » active (prise en compte au prochain démarrage de la passerelle).");
+        }
+        ListsCommand::Disable { name } => {
+            store.set_list_source_enabled(&name, false)?;
+            println!("Liste « {name} » désactivée (prise en compte au prochain démarrage de la passerelle).");
+        }
+        ListsCommand::Update { name, force } => {
+            let outcomes = match name {
+                Some(name) => {
+                    let s = source(store, &name)?;
+                    vec![(
+                        name,
+                        update(store, &dir, &HttpFetcher::default(), &s, force, now)?,
+                    )]
+                }
+                None => update_all(store, &dir, &HttpFetcher::default(), now)?,
+            };
+            if outcomes.is_empty() {
+                println!("Aucune liste active.");
+            }
+            let mut failures = 0;
+            for (name, outcome) in &outcomes {
+                println!("{}", describe_update(name, outcome));
+                if matches!(outcome, UpdateOutcome::Rejected(_) | UpdateOutcome::Failed(_)) {
+                    failures += 1;
+                }
+            }
+            if failures > 0 {
+                return Err(format!("{failures} liste(s) non mise(s) à jour").into());
+            }
+        }
+        ListsCommand::Rollback { name } => {
+            let s = source(store, &name)?;
+            match rollback(store, &dir, &s, now)? {
+                Some((rules, sha256)) => {
+                    println!(
+                        "« {name} » : version précédente en service ({rules} règles, {}).",
+                        &sha256[..12]
+                    );
+                }
+                None => return Err(format!("« {name} » n'a pas de version précédente").into()),
+            }
+        }
+        ListsCommand::History { name } => {
+            source(store, &name)?;
+            for (at, sha256, rolled_back) in store.list_versions(&name, 20)? {
+                println!(
+                    "{:<16} {}{}",
+                    format_age(now - at),
+                    &sha256[..12.min(sha256.len())],
+                    if rolled_back { "  (annulée)" } else { "" }
+                );
+            }
+        }
+    }
     Ok(())
 }

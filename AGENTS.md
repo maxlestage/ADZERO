@@ -20,6 +20,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-storage` | `Store` (SQLite) ; schéma dans `migrations/` |
 | `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage ; aucune entrée/sortie |
 | `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement) ; tests avec vraies sockets |
+| `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir` ; tests contre un serveur HTTP local |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
 | `documentation/` | décisions verrouillées, feuille de route |
 

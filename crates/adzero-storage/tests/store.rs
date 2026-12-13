@@ -353,3 +353,53 @@ fn migration_depuis_le_schema_1() {
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn sources_de_listes_et_versions() {
+    use adzero_rules::ListCategory;
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .add_list_source("pubs", "https://example.org/pubs.txt", ListCategory::Ads, NOW)
+        .unwrap();
+    assert!(matches!(
+        store.add_list_source("pubs", "https://autre", ListCategory::Ads, NOW),
+        Err(StoreError::ListExists(_))
+    ));
+    for bad in ["", "Pubs", "-x", "a b", &"x".repeat(33)] {
+        assert!(matches!(
+            store.add_list_source(bad, "https://x", ListCategory::Ads, NOW),
+            Err(StoreError::InvalidListName(_))
+        ));
+    }
+    let v1 = "a".repeat(64);
+    let v2 = "b".repeat(64);
+    store
+        .record_list_update("pubs", &v1, Some("\"e1\""), 100, NOW)
+        .unwrap();
+    store
+        .record_list_update("pubs", &v2, None, 120, NOW + 10)
+        .unwrap();
+    store
+        .record_list_check("pubs", Some("délai dépassé"), NOW + 20)
+        .unwrap();
+    let source = store.list_source("pubs").unwrap().unwrap();
+    assert_eq!((source.rules, source.sha256.as_deref()), (120, Some(v2.as_str())));
+    assert_eq!(source.last_error.as_deref(), Some("délai dépassé"));
+    assert_eq!(source.last_updated, Some(NOW + 10));
+
+    store.record_list_rollback("pubs", &v1, 100, NOW + 30).unwrap();
+    let versions = store.list_versions("pubs", 10).unwrap();
+    assert_eq!(versions.len(), 3);
+    assert_eq!(versions[0], (NOW + 30, v1.clone(), false));
+    assert_eq!(versions[1], (NOW + 10, v2, true));
+    assert_eq!(store.list_source("pubs").unwrap().unwrap().etag, None);
+
+    store.set_list_source_enabled("pubs", false).unwrap();
+    assert!(!store.list_sources().unwrap()[0].enabled);
+    store.remove_list_source("pubs").unwrap();
+    assert!(store.list_sources().unwrap().is_empty());
+    assert!(matches!(
+        store.remove_list_source("pubs"),
+        Err(StoreError::NotFound(_))
+    ));
+}

@@ -5,7 +5,7 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phase 2, version 0.2.0.** Le moteur, les règles, le centre de
+> **État : phase 2 terminée, version 0.3.0.** Le moteur, les règles, le centre de
 > compatibilité, le stockage local et la passerelle DNS (`adzero serve`)
 > fonctionnent. Les applications mobiles et TV et la détection audiovisuelle
 > viendront dans les phases suivantes ([feuille de route](documentation/roadmap.md)).
@@ -46,6 +46,7 @@ Apple TV · Android TV · iPhone · iPad · Smart TV (via la passerelle)
 | [`adzero-storage`](crates/adzero-storage) | Base locale SQLite |
 | [`adzero-dns`](crates/adzero-dns) | Requêtes DNS et réponses de blocage |
 | [`adzero-network`](crates/adzero-network) | Serveur DNS filtrant de la passerelle |
+| [`adzero-update`](crates/adzero-update) | Mise à jour des listes, validation, retour arrière |
 | [`adzero-cli`](crates/adzero-cli) | Commande `adzero` |
 
 Décisions verrouillées : [documentation/decisions.md](documentation/decisions.md).
@@ -80,8 +81,18 @@ adzero false-positive 42                        # corriger un blocage injustifi�
 ## La passerelle DNS
 
 ```sh
-adzero serve --upstream 192.168.1.1 --ads publicites.txt --trackers traqueurs.txt
+adzero lists add pubs https://exemple.org/liste-pubs.txt
+adzero lists add traqueurs https://exemple.org/liste-traqueurs.txt --category trackers
+adzero serve --upstream 192.168.1.1
 ```
+
+- Les listes téléchargées sont mises à jour au démarrage puis toutes les
+  24 heures (`--update-hours`). Une nouvelle version n'est installée que si
+  elle est saine ; sinon la version en service reste. `adzero lists rollback
+  NOM` remet la version précédente. Des fichiers locaux peuvent aussi être
+  donnés avec `--ads` et `--trackers`.
+- ADZERO ne fournit pas de liste : choisissez des listes publiques au format
+  hosts, domaines ou Adblock, en vérifiant leurs conditions d'utilisation.
 
 - Écoute sur le port 53 (UDP et TCP) de toutes les interfaces ; `--listen`
   pour changer. Le port 53 demande les droits d'administration, ou

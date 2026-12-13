@@ -221,3 +221,134 @@ fn serve_refuse_une_configuration_absurde() {
             .contains("/inexistant.txt")
     );
 }
+
+/// Un serveur HTTP local minimal qui sert toujours le contenu de `body`.
+fn http_server(body: std::sync::Arc<std::sync::Mutex<String>>) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/liste.txt", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                line.clear();
+            }
+            let body = body.lock().unwrap().clone();
+            let mut out = stream;
+            let _ = write!(
+                out,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
+}
+
+#[test]
+fn listes_telechargees() {
+    let db = Db::new("lists");
+    let body = std::sync::Arc::new(std::sync::Mutex::new(
+        "0.0.0.0 a.example.com\n0.0.0.0 b.example.com\n".to_owned(),
+    ));
+    let url = http_server(body.clone());
+
+    assert!(
+        db.fails(&["lists", "add", "clair", "http://example.org/l.txt"])
+            .contains("HTTPS")
+    );
+    db.ok(&["lists", "add", "pubs", &url]);
+    assert!(db.ok(&["lists", "list"]).contains("jamais téléchargée"));
+    assert!(db.ok(&["lists", "update"]).contains("pubs : installée, 2 règles"));
+    assert!(db.ok(&["lists", "update", "pubs"]).contains("pubs : à jour"));
+    assert!(
+        db.fails(&["lists", "rollback", "pubs"])
+            .contains("pas de version précédente")
+    );
+
+    *body.lock().unwrap() =
+        "0.0.0.0 a.example.com\n0.0.0.0 b.example.com\n0.0.0.0 c.example.com\n".to_owned();
+    assert!(
+        db.ok(&["lists", "update"])
+            .contains("nouvelle version, 3 règles (avant : 2)")
+    );
+    let list = db.ok(&["lists", "list"]);
+    assert!(
+        list.contains("3 règles") && list.contains("mise à jour à l'instant"),
+        "{list}"
+    );
+
+    *body.lock().unwrap() = "<html>\n<body>\nErreur\n</body>\n</html>\n".to_owned();
+    let err = db.run(&["lists", "update"]);
+    assert!(!err.status.success());
+    assert!(String::from_utf8_lossy(&err.stdout).contains("version refusée"));
+
+    assert!(db.ok(&["lists", "rollback", "pubs"]).contains("2 règles"));
+    assert!(db.ok(&["lists", "history", "pubs"]).contains("(annulée)"));
+    db.ok(&["lists", "disable", "pubs"]);
+    assert!(db.ok(&["lists", "list"]).contains("inactive"));
+    db.ok(&["lists", "remove", "pubs"]);
+    assert!(!db.0.join("lists").join("pubs.txt").exists());
+}
+
+#[test]
+fn serve_avec_une_liste_telechargee() {
+    use std::io::{BufRead, BufReader};
+    use std::net::UdpSocket;
+    use std::process::Stdio;
+    use std::time::Duration;
+
+    let db = Db::new("serve-lists");
+    let body = std::sync::Arc::new(std::sync::Mutex::new("||pixel.example.net^\n".to_owned()));
+    let url = http_server(body);
+    db.ok(&["lists", "add", "traqueurs", &url, "--category", "trackers"]);
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let upstream = silent.local_addr().unwrap().to_string();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        .arg("--db")
+        .arg(db.0.join("adzero.db"))
+        .args(["serve", "--listen", "127.0.0.1:0", "--upstream", &upstream])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map_while(Result::ok);
+    let addr = lines
+        .by_ref()
+        .find_map(|l| {
+            l.split(" sur ")
+                .nth(1)
+                .and_then(|r| r.split(' ').next())
+                .map(str::to_owned)
+        })
+        .unwrap();
+    // Le premier téléchargement a lieu au démarrage ; la passerelle relit le fichier.
+    assert!(lines.any(|l| l.contains("traqueurs : installée, 1 règles")));
+
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    socket.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    let mut blocked = false;
+    for attempt in 0..20u16 {
+        socket
+            .send_to(&adzero_dns::build_query(attempt, "pixel.example.net", 1), &addr)
+            .unwrap();
+        let mut buf = [0u8; 512];
+        if let Ok(n) = socket.recv(&mut buf)
+            && buf[n - 4..n] == [0, 0, 0, 0]
+        {
+            blocked = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        blocked,
+        "la liste téléchargée doit être appliquée sans redémarrage"
+    );
+}

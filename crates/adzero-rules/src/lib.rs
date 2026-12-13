@@ -35,4 +35,6 @@ mod set;
 
 pub use domain::{Domain, DomainError};
 pub use parse::{ParsedList, Rule, RuleKind, SkipReason, Skipped, parse_list};
-pub use set::{AllowOrigin, DomainSet, ListCategory, RuleSet, Verdict};
+pub use set::{
+    AllowOrigin, DomainSet, ESSENTIAL_DOMAINS, ListCategory, RuleSet, UnknownCategory, Verdict, essential,
+};

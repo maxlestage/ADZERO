@@ -1,0 +1,19 @@
+[package]
+name = "adzero-update"
+description = "ADZERO UPDATE : mise à jour des listes de filtrage, validation et retour arrière."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+adzero-core.workspace = true
+adzero-rules.workspace = true
+adzero-storage.workspace = true
+sha2 = "0.11"
+thiserror.workspace = true
+ureq = "3.6"
+
+[lints]
+workspace = true

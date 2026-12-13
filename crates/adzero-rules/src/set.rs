@@ -49,9 +49,36 @@ impl DomainSet {
     }
 }
 
+/// Domaines que nulle liste ne peut bloquer : les bloquer casserait la
+/// connexion elle-même (détection de portail captif, test de connectivité,
+/// heure réseau), pas une publicité. Leurs sous-domaines sont couverts.
+pub const ESSENTIAL_DOMAINS: &[&str] = &[
+    "captive.apple.com",
+    "connectivitycheck.android.com",
+    "connectivitycheck.gstatic.com",
+    "clients3.google.com",
+    "detectportal.firefox.com",
+    "network-test.debian.org",
+    "nmcheck.gnome.org",
+    "www.msftconnecttest.com",
+    "www.msftncsi.com",
+    "pool.ntp.org",
+    "time.apple.com",
+    "time.google.com",
+    "time.windows.com",
+];
+
+/// Vrai si `host` est un domaine essentiel ou l'un de ses sous-domaines.
+pub fn essential(host: &Domain) -> Option<&'static str> {
+    host.suffixes()
+        .find_map(|suffix| ESSENTIAL_DOMAINS.iter().copied().find(|e| *e == suffix))
+}
+
 /// D'où vient une exception.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AllowOrigin {
+    /// Domaine essentiel au fonctionnement du réseau ([`ESSENTIAL_DOMAINS`]).
+    Essential,
     /// Liste blanche de l'utilisateur.
     User,
     /// Exception d'une liste de filtrage (`@@||...^`).
@@ -65,6 +92,47 @@ pub enum ListCategory {
     Ads,
     /// Traqueurs.
     Trackers,
+}
+
+impl ListCategory {
+    /// Le slug stable : `ads` ou `trackers`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ListCategory::Ads => "ads",
+            ListCategory::Trackers => "trackers",
+        }
+    }
+
+    /// Le libellé affiché.
+    pub const fn label(self) -> &'static str {
+        match self {
+            ListCategory::Ads => "publicités",
+            ListCategory::Trackers => "traqueurs",
+        }
+    }
+}
+
+impl std::fmt::Display for ListCategory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+/// Une catégorie inconnue.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("« {0} » n'est pas une catégorie de liste (ads ou trackers)")]
+pub struct UnknownCategory(pub String);
+
+impl std::str::FromStr for ListCategory {
+    type Err = UnknownCategory;
+
+    fn from_str(s: &str) -> Result<ListCategory, UnknownCategory> {
+        match s {
+            "ads" => Ok(ListCategory::Ads),
+            "trackers" => Ok(ListCategory::Trackers),
+            _ => Err(UnknownCategory(s.to_owned())),
+        }
+    }
 }
 
 /// Le verdict pour un nom d'hôte.
@@ -147,9 +215,16 @@ impl RuleSet {
         self.block.len()
     }
 
-    /// Le verdict pour `host`. Une exception, de l'utilisateur ou d'une liste,
-    /// l'emporte toujours sur un blocage, même plus précis.
+    /// Le verdict pour `host`. Une exception (domaine essentiel, liste
+    /// blanche de l'utilisateur, exception de liste) l'emporte toujours sur un
+    /// blocage, même plus précis.
     pub fn check(&self, host: &Domain) -> Verdict<'_> {
+        if let Some(rule) = essential(host) {
+            return Verdict::Allow {
+                rule,
+                origin: AllowOrigin::Essential,
+            };
+        }
         if let Some(rule) = self.allow_user.find(host) {
             return Verdict::Allow {
                 rule,
@@ -239,6 +314,25 @@ mod tests {
                 origin: AllowOrigin::User
             }
         );
+    }
+
+    #[test]
+    fn domaines_essentiels_jamais_bloques() {
+        // Non-régression : une liste qui bloque apple.com ne coupe pas la
+        // détection de portail captif des appareils Apple.
+        let set = rules("apple.com\ncaptive.apple.com\nntp.org");
+        assert_eq!(
+            set.check(&d("captive.apple.com")),
+            Verdict::Allow {
+                rule: "captive.apple.com",
+                origin: AllowOrigin::Essential
+            }
+        );
+        assert!(!set.check(&d("0.fr.pool.ntp.org")).blocks());
+        assert!(set.check(&d("ads.apple.com")).blocks());
+        for name in ESSENTIAL_DOMAINS {
+            assert!(Domain::parse(name).is_ok(), "{name}");
+        }
     }
 
     #[test]

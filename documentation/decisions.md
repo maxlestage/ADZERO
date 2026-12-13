@@ -82,6 +82,13 @@ par des tests de non-régression :
 8. **Fail-open.** Une requête DNS incomprise est transmise telle quelle ;
    une liste illisible laisse les règles précédentes en service ;
    l'enregistrement d'une détection ne retarde jamais une réponse.
-9. **Aucune donnée de visionnage n'est stockée.** Une détection ne porte ni
+9. **Domaines essentiels jamais bloqués.** Détection de portail captif,
+   test de connectivité et heure réseau (`adzero_rules::ESSENTIAL_DOMAINS`)
+   passent quelle que soit la liste : les bloquer couperait le réseau, pas
+   une publicité.
+10. **Une liste n'entre en service que si elle est saine** (UTF-8, règles
+    lisibles, pas de chute brutale) ; sinon la version en service reste, et
+    la précédente est toujours disponible pour un retour arrière.
+11. **Aucune donnée de visionnage n'est stockée.** Une détection ne porte ni
    titre ni contenu ; un nom d'hôte n'est gardé que pour une requête
    publicitaire effectivement bloquée, afin de pouvoir corriger un faux positif.

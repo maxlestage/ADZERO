@@ -1,5 +1,23 @@
 # Journal des modifications
 
+## 0.3.0 — fin de phase 2 : mise à jour des listes
+
+- `adzero lists` : sources de listes téléchargées (`add`, `list`, `update`,
+  `rollback`, `history`, `enable`, `disable`, `remove`).
+- `adzero-update` : téléchargement HTTPS (HTTP seulement vers la machine
+  elle-même), conditionnel (`ETag`, empreinte SHA-256), taille bornée.
+- Une version n'entre en service que si elle est saine : texte UTF-8, au
+  moins une règle, pas plus de lignes illisibles que de règles (une page
+  d'erreur est refusée), pas de chute de plus de moitié des règles (sauf
+  `--force`). Un refus est noté dans le journal de sécurité.
+- Installation atomique, version précédente gardée, retour arrière en une
+  commande ; historique des versions dans la table `updates`.
+- `adzero serve` met à jour les listes au démarrage puis toutes les 24 h
+  (`--update-hours`), et applique les nouvelles versions sans redémarrage.
+- Domaines essentiels jamais bloqués, quelle que soit la liste : détection
+  de portail captif, test de connectivité, heure réseau.
+- Schéma de base 3 (table `list_sources`).
+
 ## 0.2.0 — phase 2 : ADZERO NETWORK
 
 - `adzero serve` : serveur DNS filtrant de la passerelle, UDP et TCP sur le
