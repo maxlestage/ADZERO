@@ -78,6 +78,18 @@ après avoir écrit les dernières détections.
 L'unité est vérifiée par `systemd-analyze verify` dans la CI ; elle n'a pas
 encore été exercée sur la passerelle de référence.
 
+## API locale
+
+Pour un tableau de bord ou un script sur la passerelle elle-même :
+décommenter `ADZERO_API=127.0.0.1:8053` dans `/etc/adzero/adzero.env`, puis
+
+```sh
+sudo -u adzero adzero api token     # le jeton, affiché une seule fois
+sudo systemctl restart adzero
+```
+
+L'API n'écoute qu'en local ; voir [la référence](../../documentation/api.md).
+
 ## Mise à jour d'ADZERO
 
 ```sh

@@ -1,0 +1,496 @@
+//! Les points d'accès de l'API.
+
+use std::net::IpAddr;
+use std::str::FromStr;
+
+use adzero_compatibility::Entry;
+use adzero_core::{Device, DeviceId, DeviceKind, Statistics};
+use adzero_rules::Domain;
+use adzero_storage::{DetectionRecord, ListSource};
+use adzero_update::{UpdateOutcome, rollback, update};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::{Api, Request, Response};
+
+/// Nombre de détections renvoyées par défaut, et au plus.
+const DEFAULT_LIMIT: u32 = 50;
+const MAX_LIMIT: u32 = 500;
+/// Durée maximale d'une pause (une semaine).
+const MAX_PAUSE_MINUTES: u32 = 7 * 24 * 60;
+
+type Result<T> = std::result::Result<T, Response>;
+
+pub(crate) fn route(api: &mut Api, request: &Request<'_>, now: i64) -> Response {
+    let Some(rest) = request.path.strip_prefix("/api/v1/") else {
+        return Response::error(404, "point d'accès inconnu");
+    };
+    let segments: Vec<&str> = rest.trim_end_matches('/').split('/').collect();
+    let method = request.method;
+    let result = match (method, segments.as_slice()) {
+        ("GET", ["status"]) => status(api, now),
+        ("GET", ["statistics"]) => statistics(api),
+        ("GET", ["devices"]) => devices(api),
+        ("POST", ["devices"]) => add_device(api, request.body, now),
+        ("GET", ["devices", id]) => find_device(api, id).map(|d| Response::ok(device_json(&d))),
+        ("PATCH", ["devices", id]) => update_device(api, id, request.body),
+        ("DELETE", ["devices", id]) => remove_device(api, id),
+        ("GET", ["detections"]) => detections(api, request.query),
+        ("POST", ["detections", id, "false-positive"]) => false_positive(api, id, now),
+        ("GET", ["allowlist"]) => allowlist(api),
+        ("POST", ["allowlist"]) => allow(api, request.body, now),
+        ("DELETE", ["allowlist", domain]) => disallow(api, domain),
+        ("GET", ["platforms"]) => platforms(api),
+        ("PUT", ["platforms", slug, "allowlisted"]) => allowlist_platform(api, slug, request.body),
+        ("GET", ["compatibility"]) => Ok(compatibility(api)),
+        ("GET", ["lists"]) => lists(api),
+        ("POST", ["lists", name, "update"]) => update_list(api, name, request.body, now),
+        ("POST", ["lists", name, "rollback"]) => rollback_list(api, name, now),
+        ("GET", ["pause"]) => pause_state(api, now),
+        ("PUT", ["pause"]) => pause(api, request.body, now),
+        ("DELETE", ["pause"]) => resume(api, now),
+        ("GET", ["security-events"]) => security_events(api, request.query),
+        (_, path) if known(path) => Err(Response::error(405, format!("méthode {method} non permise ici"))),
+        _ => Err(Response::error(404, "point d'accès inconnu")),
+    };
+    result.unwrap_or_else(|response| response)
+}
+
+/// Vrai si le chemin existe (pour distinguer 404 et 405).
+fn known(path: &[&str]) -> bool {
+    matches!(
+        path,
+        ["health" | "status" | "statistics" | "devices" | "detections" | "allowlist"]
+            | ["platforms" | "compatibility" | "lists" | "pause" | "security-events"]
+            | ["devices" | "allowlist", _]
+            | ["detections", _, "false-positive"]
+            | ["platforms", _, "allowlisted"]
+            | ["lists", _, "update" | "rollback"]
+    )
+}
+
+fn body<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|e| Response::error(400, format!("corps JSON invalide : {e}")))
+}
+
+fn bad_request(message: impl Into<String>) -> Response {
+    Response::error(400, message)
+}
+
+// ---- État ------------------------------------------------------------------
+
+fn statistics(api: &Api) -> Result<Response> {
+    Ok(Response::ok(statistics_json(&api.store.statistics()?)))
+}
+
+fn statistics_json(s: &Statistics) -> Value {
+    json!({
+        "ads_detected": s.ads_detected,
+        "ads_neutralized": s.ads_neutralized,
+        "trackers_blocked": s.trackers_blocked,
+        "failures": s.failures,
+        "time_saved_seconds": s.time_saved.as_secs(),
+    })
+}
+
+fn status(api: &Api, now: i64) -> Result<Response> {
+    let devices = api.store.devices()?;
+    let paused_until = api.store.paused_until(now)?;
+    Ok(Response::ok(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "protection": {
+            "active": paused_until.is_none(),
+            "paused_until": paused_until,
+        },
+        "devices": {
+            "total": devices.len(),
+            "excluded": devices.iter().filter(|d| d.excluded).count(),
+        },
+        "statistics": statistics_json(&api.store.statistics()?),
+        "platforms": {
+            "catalog": api.matrix.platforms().len(),
+            "verified_entries": api.matrix.entries().iter().filter(|e| e.verified.is_some()).count(),
+        },
+        "engine": "local",
+    })))
+}
+
+// ---- Appareils -------------------------------------------------------------
+
+fn device_json(d: &Device) -> Value {
+    json!({
+        "id": d.id.to_string(),
+        "name": d.name,
+        "kind": d.kind.as_str(),
+        "kind_label": d.kind.label(),
+        "mode": d.mode.as_str(),
+        "engine_version": d.engine_version,
+        "profile": d.profile,
+        "excluded": d.excluded,
+        "address": d.address.map(|a| a.to_string()),
+        "created_at": d.created_at,
+        "last_sync_at": d.last_sync_at,
+    })
+}
+
+fn devices(api: &Api) -> Result<Response> {
+    let devices: Vec<Value> = api.store.devices()?.iter().map(device_json).collect();
+    Ok(Response::ok(json!({ "devices": devices })))
+}
+
+fn parse_id(id: &str) -> Result<DeviceId> {
+    DeviceId::from_str(id).map_err(|_| bad_request(format!("identifiant d'appareil invalide : « {id} »")))
+}
+
+fn find_device(api: &Api, id: &str) -> Result<Device> {
+    api.store
+        .device(parse_id(id)?)?
+        .ok_or_else(|| Response::error(404, format!("aucun appareil {id}")))
+}
+
+fn parse_address(text: &str) -> Result<IpAddr> {
+    text.parse()
+        .map_err(|_| bad_request(format!("« {text} » n'est pas une adresse IP")))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewDevice {
+    name: String,
+    kind: String,
+    address: Option<String>,
+}
+
+fn add_device(api: &Api, bytes: &[u8], now: i64) -> Result<Response> {
+    let new: NewDevice = body(bytes)?;
+    let kind = DeviceKind::from_str(&new.kind).map_err(|_| {
+        let kinds: Vec<&str> = DeviceKind::ALL.iter().map(|k| k.as_str()).collect();
+        bad_request(format!(
+            "type d'appareil inconnu « {} » ({})",
+            new.kind,
+            kinds.join(", ")
+        ))
+    })?;
+    let address = new.address.as_deref().map(parse_address).transpose()?;
+    let device = api.store.add_device(&new.name, kind, now)?;
+    if let Some(address) = address
+        && let Err(e) = api.store.set_device_address(device.id, Some(address))
+    {
+        api.store.remove_device(device.id)?;
+        return Err(e.into());
+    }
+    let device = api.store.device(device.id)?.unwrap_or(device);
+    Ok(Response::created(device_json(&device)))
+}
+
+/// Modification partielle : seuls les champs présents changent ;
+/// `"address": null` retire l'adresse.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DevicePatch {
+    name: Option<String>,
+    excluded: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    address: Option<Option<String>>,
+}
+
+/// Distingue un champ absent (`None`) d'un champ `null` (`Some(None)`).
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(d).map(Some)
+}
+
+fn update_device(api: &Api, id: &str, bytes: &[u8]) -> Result<Response> {
+    let device = find_device(api, id)?;
+    let patch: DevicePatch = body(bytes)?;
+    // Tout est vérifié avant la première écriture.
+    let address = match &patch.address {
+        Some(Some(text)) => Some(Some(parse_address(text)?)),
+        Some(None) => Some(None),
+        None => None,
+    };
+    if let Some(name) = &patch.name {
+        adzero_core::device::validate_name(name).map_err(|e| bad_request(e.to_string()))?;
+    }
+    if let Some(address) = address {
+        api.store.set_device_address(device.id, address)?;
+    }
+    if let Some(name) = &patch.name {
+        api.store.rename_device(device.id, name)?;
+    }
+    if let Some(excluded) = patch.excluded {
+        api.store.set_device_excluded(device.id, excluded)?;
+    }
+    find_device(api, id).map(|d| Response::ok(device_json(&d)))
+}
+
+fn remove_device(api: &Api, id: &str) -> Result<Response> {
+    let device = find_device(api, id)?;
+    api.store.remove_device(device.id)?;
+    Ok(Response::ok(json!({ "removed": device.id.to_string() })))
+}
+
+// ---- Historique ------------------------------------------------------------
+
+fn limit(query: &str) -> Result<u32> {
+    for pair in query.split('&') {
+        if let Some(value) = pair.strip_prefix("limit=") {
+            return match value.parse::<u32>() {
+                Ok(n) if (1..=MAX_LIMIT).contains(&n) => Ok(n),
+                _ => Err(bad_request(format!("limit doit être entre 1 et {MAX_LIMIT}"))),
+            };
+        }
+    }
+    Ok(DEFAULT_LIMIT)
+}
+
+fn detection_json(id: i64, r: &DetectionRecord) -> Value {
+    json!({
+        "id": id,
+        "at": r.at,
+        "kind": r.kind.as_str(),
+        "kind_label": r.kind.label(),
+        "confidence": r.confidence.percent(),
+        "source": r.source.as_str(),
+        "platform": r.platform,
+        "device": r.device.map(|d| d.to_string()),
+        "action": r.decision.action.as_str(),
+        "reason": r.decision.reason.as_str(),
+        "explanation": r.decision.reason.explain(),
+        "outcome": r.outcome.kind().as_str(),
+        "measured_seconds": r.outcome.measured().map(|d| d.as_secs()),
+        "blocked_host": r.blocked_host,
+    })
+}
+
+fn detections(api: &Api, query: &str) -> Result<Response> {
+    let records = api.store.recent_detections(limit(query)?)?;
+    let detections: Vec<Value> = records.iter().map(|(id, r)| detection_json(*id, r)).collect();
+    Ok(Response::ok(json!({ "detections": detections })))
+}
+
+fn false_positive(api: &Api, id: &str, now: i64) -> Result<Response> {
+    let id: i64 = id
+        .parse()
+        .map_err(|_| bad_request(format!("identifiant de détection invalide : « {id} »")))?;
+    let domain = api.store.report_false_positive(id, now)?;
+    Ok(Response::ok(
+        json!({ "allowlisted": domain.map(|d| d.as_str().to_owned()) }),
+    ))
+}
+
+fn security_events(api: &Api, query: &str) -> Result<Response> {
+    let events: Vec<Value> = api
+        .store
+        .security_events(limit(query)?)?
+        .into_iter()
+        .map(|(at, kind, detail)| json!({ "at": at, "kind": kind, "detail": detail }))
+        .collect();
+    Ok(Response::ok(json!({ "events": events })))
+}
+
+// ---- Liste blanche ---------------------------------------------------------
+
+fn allowlist(api: &Api) -> Result<Response> {
+    let allowed = api.store.allowed_domains()?;
+    let domains: Vec<&str> = allowed.iter().map(Domain::as_str).collect();
+    Ok(Response::ok(json!({ "domains": domains })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewAllow {
+    domain: String,
+}
+
+fn parse_domain(text: &str) -> Result<Domain> {
+    Domain::parse(text).map_err(|e| bad_request(format!("« {text} » : {e}")))
+}
+
+fn allow(api: &Api, bytes: &[u8], now: i64) -> Result<Response> {
+    let new: NewAllow = body(bytes)?;
+    let domain = parse_domain(&new.domain)?;
+    if domain.label_count() < 2 {
+        return Err(bad_request(format!(
+            "« {domain} » couvrirait tout un domaine de premier niveau : indiquer un domaine précis"
+        )));
+    }
+    let added = api.store.allow_domain(&domain, now)?;
+    let body = json!({ "domain": domain.as_str(), "added": added });
+    Ok(if added {
+        Response::created(body)
+    } else {
+        Response::ok(body)
+    })
+}
+
+fn disallow(api: &Api, domain: &str) -> Result<Response> {
+    let domain = parse_domain(domain)?;
+    if !api.store.disallow_domain(&domain)? {
+        return Err(Response::error(
+            404,
+            format!("{domain} n'est pas sur la liste blanche"),
+        ));
+    }
+    Ok(Response::ok(json!({ "removed": domain.as_str() })))
+}
+
+// ---- Plateformes et compatibilité -----------------------------------------
+
+fn platforms(api: &Api) -> Result<Response> {
+    let allowlisted = api.store.allowlisted_platforms()?;
+    let platforms: Vec<Value> = api
+        .matrix
+        .platforms()
+        .iter()
+        .map(|p| {
+            json!({
+                "slug": p.slug,
+                "name": p.name,
+                "category": p.category.as_str(),
+                "allowlisted": allowlisted.contains(&p.slug),
+            })
+        })
+        .collect();
+    Ok(Response::ok(json!({ "platforms": platforms })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Allowlisted {
+    allowlisted: bool,
+}
+
+fn allowlist_platform(api: &Api, slug: &str, bytes: &[u8]) -> Result<Response> {
+    if api.matrix.platform(slug).is_none() {
+        return Err(Response::error(404, format!("plateforme « {slug} » inconnue")));
+    }
+    let Allowlisted { allowlisted } = body(bytes)?;
+    api.store.set_platform_allowlisted(slug, allowlisted)?;
+    Ok(Response::ok(json!({ "slug": slug, "allowlisted": allowlisted })))
+}
+
+fn entry_json(e: &Entry) -> Value {
+    json!({
+        "platform": e.platform,
+        "device": e.device.as_str(),
+        "status": e.status.as_str(),
+        "network_filtering": e.network_filtering.as_str(),
+        "ad_detection": e.ad_detection.as_str(),
+        "automatic_removal": e.automatic_removal.as_str(),
+        "player_control": e.player_control.as_str(),
+        "verified": e.verified.as_ref().map(|v| json!({ "date": v.date, "report": v.report })),
+        "notes": e.notes,
+    })
+}
+
+/// Seules les fiches écrites sont renvoyées : une combinaison absente est
+/// « non testée », jamais présumée compatible.
+fn compatibility(api: &Api) -> Response {
+    let entries: Vec<Value> = api.matrix.entries().iter().map(entry_json).collect();
+    Response::ok(json!({ "entries": entries, "default_status": "unknown" }))
+}
+
+// ---- Listes téléchargées ---------------------------------------------------
+
+fn list_json(s: &ListSource) -> Value {
+    json!({
+        "name": s.name,
+        "url": s.url,
+        "category": s.category.as_str(),
+        "enabled": s.enabled,
+        "rules": s.rules,
+        "sha256": s.sha256,
+        "created_at": s.created_at,
+        "last_checked": s.last_checked,
+        "last_updated": s.last_updated,
+        "last_error": s.last_error,
+    })
+}
+
+fn lists(api: &Api) -> Result<Response> {
+    let lists: Vec<Value> = api.store.list_sources()?.iter().map(list_json).collect();
+    Ok(Response::ok(json!({ "lists": lists })))
+}
+
+fn list_source(api: &Api, name: &str) -> Result<ListSource> {
+    api.store
+        .list_source(name)?
+        .ok_or_else(|| Response::error(404, format!("aucune liste « {name} »")))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct UpdateOptions {
+    #[serde(default)]
+    force: bool,
+}
+
+fn update_list(api: &mut Api, name: &str, bytes: &[u8], now: i64) -> Result<Response> {
+    let source = list_source(api, name)?;
+    let UpdateOptions { force } = if bytes.is_empty() {
+        UpdateOptions::default()
+    } else {
+        body(bytes)?
+    };
+    let Some(dir) = &api.lists else {
+        return Err(Response::error(500, "dossier des listes indisponible"));
+    };
+    let outcome = update(&mut api.store, dir, api.fetcher.as_ref(), &source, force, now)?;
+    Ok(Response::ok(match outcome {
+        UpdateOutcome::Installed {
+            rules,
+            previous_rules,
+            sha256,
+        } => {
+            json!({ "result": "installed", "rules": rules, "previous_rules": previous_rules, "sha256": sha256 })
+        }
+        UpdateOutcome::Unchanged => json!({ "result": "unchanged" }),
+        UpdateOutcome::Rejected(r) => json!({ "result": "rejected", "reason": r.to_string() }),
+        UpdateOutcome::Failed(e) => json!({ "result": "failed", "reason": e }),
+    }))
+}
+
+fn rollback_list(api: &mut Api, name: &str, now: i64) -> Result<Response> {
+    let source = list_source(api, name)?;
+    let Some(dir) = &api.lists else {
+        return Err(Response::error(500, "dossier des listes indisponible"));
+    };
+    match rollback(&mut api.store, dir, &source, now) {
+        Ok(Some((rules, sha256))) => Ok(Response::ok(json!({ "rules": rules, "sha256": sha256 }))),
+        Ok(None) => Err(Response::error(
+            409,
+            format!("« {name} » n'a pas de version précédente"),
+        )),
+        Err(e) => Err(Response::error(500, e.to_string())),
+    }
+}
+
+// ---- Pause -----------------------------------------------------------------
+
+fn pause_state(api: &Api, now: i64) -> Result<Response> {
+    let until = api.store.paused_until(now)?;
+    Ok(Response::ok(json!({ "paused": until.is_some(), "until": until })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pause {
+    minutes: u32,
+}
+
+fn resume(api: &Api, now: i64) -> Result<Response> {
+    api.store.resume()?;
+    pause_state(api, now)
+}
+
+fn pause(api: &Api, bytes: &[u8], now: i64) -> Result<Response> {
+    let Pause { minutes } = body(bytes)?;
+    if !(1..=MAX_PAUSE_MINUTES).contains(&minutes) {
+        return Err(bad_request(format!(
+            "la pause dure de 1 à {MAX_PAUSE_MINUTES} minutes"
+        )));
+    }
+    api.store.pause_until(now + i64::from(minutes) * 60)?;
+    pause_state(api, now)
+}

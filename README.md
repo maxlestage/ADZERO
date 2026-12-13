@@ -5,9 +5,9 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phase 2 terminée, version 0.3.0.** Le moteur, les règles, le centre de
-> compatibilité, le stockage local et la passerelle DNS (`adzero serve`)
-> fonctionnent. Les applications mobiles et TV et la détection audiovisuelle
+> **État : phase 3 en cours, version 0.4.0.** Le moteur, les règles, le centre de
+> compatibilité, le stockage local, la passerelle DNS (`adzero serve`, service
+> systemd) et son API locale fonctionnent. Les applications mobiles et TV et la détection audiovisuelle
 > viendront dans les phases suivantes ([feuille de route](documentation/roadmap.md)).
 
 ## Ce qu'ADZERO promet, et ce qu'il ne promet pas
@@ -47,6 +47,7 @@ Apple TV · Android TV · iPhone · iPad · Smart TV (via la passerelle)
 | [`adzero-dns`](crates/adzero-dns) | Requêtes DNS et réponses de blocage |
 | [`adzero-network`](crates/adzero-network) | Serveur DNS filtrant de la passerelle |
 | [`adzero-update`](crates/adzero-update) | Mise à jour des listes, validation, retour arrière |
+| [`adzero-api`](crates/adzero-api) | API locale HTTP/JSON ([référence](documentation/api.md)) |
 | [`adzero-cli`](crates/adzero-cli) | Commande `adzero` |
 
 Décisions verrouillées : [documentation/decisions.md](documentation/decisions.md).
@@ -106,6 +107,19 @@ adzero serve --upstream 192.168.1.1
   adresse dans le routeur, puis `adzero device address Salon 192.168.1.20`.
 - Les listes, la liste blanche, les appareils et la pause sont relus toutes
   les 5 secondes : pas besoin de redémarrer.
+
+Installation comme service : [apps/gateway](apps/gateway/README.md).
+
+## L'API locale
+
+```sh
+adzero api token                                 # affiché une seule fois
+adzero serve --upstream 192.168.1.1 --api 127.0.0.1:8053
+curl -H "Authorization: Bearer $JETON" http://127.0.0.1:8053/api/v1/status
+```
+
+Locale seulement, jeton obligatoire, pas de CORS ; éteinte par défaut.
+Points d'accès : [documentation/api.md](documentation/api.md).
 
 La base est dans `~/.local/share/adzero/adzero.db` (ou `$ADZERO_DB`, ou
 `--db FICHIER`).

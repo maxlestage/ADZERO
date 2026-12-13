@@ -90,6 +90,15 @@ enum Command {
         /// Numéro de la détection (colonne « n° » de `adzero history`).
         id: i64,
     },
+    /// API locale (HTTP/JSON) pour le Control Center et les applications.
+    #[command(subcommand)]
+    Api(ApiCommand),
+}
+
+#[derive(Subcommand)]
+enum ApiCommand {
+    /// Crée un nouveau jeton d'accès ; le précédent cesse de fonctionner.
+    Token,
 }
 
 #[derive(clap::Args)]
@@ -123,6 +132,10 @@ struct ServeArgs {
     /// Intervalle de mise à jour des listes téléchargées, en heures (0 : jamais).
     #[arg(long, env = "ADZERO_UPDATE_HOURS", default_value_t = 24)]
     update_hours: u32,
+    /// Démarre aussi l'API locale à cette adresse (127.0.0.1:8053 par exemple ;
+    /// adresse locale seulement). Jeton : `adzero api token`.
+    #[arg(long, env = "ADZERO_API", value_name = "ADRESSE")]
+    api: Option<SocketAddr>,
 }
 
 #[derive(Subcommand)]
@@ -320,6 +333,14 @@ fn run(cli: Cli) -> CliResult {
             Some(domain) => println!("{domain} est sur la liste blanche : il ne sera plus bloqué."),
             None => println!("La détection {id} n'avait rien bloqué : rien à restaurer."),
         },
+        Command::Api(ApiCommand::Token) => {
+            let token = adzero_api::new_token(&store)?;
+            println!("{token}");
+            eprintln!(
+                "Jeton de l'API locale : à garder secret, il ne sera plus affiché \
+                 (seule son empreinte est conservée). En-tête : Authorization: Bearer <jeton>"
+            );
+        }
     }
     Ok(())
 }
@@ -544,6 +565,12 @@ fn platform(store: &Store, matrix: &Matrix, command: PlatformCommand) -> CliResu
 fn allow(store: &Store, command: AllowCommand, now: i64) -> CliResult {
     match command {
         AllowCommand::Add { domain } => {
+            if domain.label_count() < 2 {
+                return Err(format!(
+                    "« {domain} » couvrirait tout un domaine de premier niveau : indiquer un domaine précis"
+                )
+                .into());
+            }
             if store.allow_domain(&domain, now)? {
                 println!("{domain} et ses sous-domaines ne seront jamais bloqués.");
             } else {
@@ -713,11 +740,7 @@ fn parse_dns_server(text: &str) -> Result<SocketAddr, String> {
 }
 
 fn lists_dir(db: &Path) -> Result<ListDir, Box<dyn Error>> {
-    let parent = db
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    Ok(ListDir::new(parent.join("lists"))?)
+    Ok(ListDir::beside(db)?)
 }
 
 fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
@@ -728,8 +751,10 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
         trackers,
         retention_days,
         update_hours,
+        api,
     } = args;
     let sources: Vec<ListSource> = store.list_sources()?.into_iter().filter(|s| s.enabled).collect();
+    let has_api_token = adzero_api::has_token(&store)?;
     if ads.is_empty() && trackers.is_empty() && sources.is_empty() {
         return Err(
             "aucune liste de filtrage : indiquer --ads FICHIER ou --trackers FICHIER, \
@@ -794,6 +819,18 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
             .spawn(move || update_loop(&db, &dir, every))?;
         println!("Listes téléchargées mises à jour maintenant, puis toutes les {update_hours} h.");
     }
+    let api = match api {
+        Some(addr) => {
+            let api =
+                adzero_api::serve(addr, db).map_err(|e| format!("API locale sur {addr} impossible : {e}"))?;
+            println!("API locale sur http://{}/api/v1/.", api.addr());
+            if !has_api_token {
+                println!("L'API refusera les requêtes tant qu'aucun jeton n'existe : adzero api token");
+            }
+            Some(api)
+        }
+        None => None,
+    };
     // SIGINT (Ctrl-C) et SIGTERM (systemd) : arrêt propre, dernières
     // détections écrites.
     let stop = Arc::new(AtomicBool::new(false));
@@ -801,6 +838,9 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
     ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
     maintenance.run(&stop);
     server.stop();
+    if let Some(api) = api {
+        api.stop();
+    }
     println!("ADZERO arrêté proprement.");
     Ok(())
 }

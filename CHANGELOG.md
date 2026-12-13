@@ -1,5 +1,25 @@
 # Journal des modifications
 
+## 0.4.0 — phase 3 : service système et API locale
+
+- Service systemd durci (`apps/gateway`) : utilisateur dédié `adzero`, seule
+  capacité `CAP_NET_BIND_SERVICE`, écriture limitée à `/var/lib/adzero`,
+  256 Mo au plus. Unité vérifiée par `systemd-analyze verify` dans la CI.
+- `adzero serve` s'arrête proprement sur `SIGTERM` et `SIGINT` (dernières
+  détections écrites) et se configure par l'environnement (`ADZERO_UPSTREAM`,
+  `ADZERO_LISTEN`, `ADZERO_ADS`...).
+- `adzero-api` : API HTTP/JSON locale (`/api/v1`) — état, appareils, liste
+  blanche, plateformes, compatibilité, historique, faux positifs, listes
+  téléchargées, pause, journal de sécurité. Voir `documentation/api.md`.
+- Sécurité de l'API : écoute locale seulement, jeton obligatoire
+  (`adzero api token`, empreinte SHA-256 seule gardée, comparaison en temps
+  constant), pas de CORS, corps limités à 64 Kio. Éteinte par défaut ;
+  `adzero serve --api 127.0.0.1:8053` ou `ADZERO_API`.
+- La liste blanche refuse un domaine d'un seul niveau (`com`), qui
+  désactiverait la protection pour tout un domaine de premier niveau.
+- Correction : avec `--listen ...:0`, le port choisi pour l'UDP pouvait être
+  déjà pris en TCP ; un autre est essayé.
+
 ## 0.3.0 — fin de phase 2 : mise à jour des listes
 
 - `adzero lists` : sources de listes téléchargées (`add`, `list`, `update`,

@@ -12,6 +12,7 @@ name = "adzero"
 path = "src/main.rs"
 
 [dependencies]
+adzero-api.workspace = true
 adzero-compatibility.workspace = true
 adzero-core.workspace = true
 adzero-network.workspace = true

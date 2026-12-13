@@ -21,6 +21,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage ; aucune entrée/sortie |
 | `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement) ; tests avec vraies sockets |
 | `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir` ; tests contre un serveur HTTP local |
+| `crates/adzero-api` | `Api::handle` (sans réseau, testable), `serve` (tiny_http, local seulement) ; référence dans `documentation/api.md` |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
 | `documentation/` | décisions verrouillées, feuille de route |
 
@@ -43,4 +44,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 - **Fail-open dans le réseau.** Ce qui n'est pas compris est transmis ; le
   chemin d'une réponse DNS n'attend jamais la base ni un verrou contesté.
   `tests/budget.rs` garde le budget de latence.
+- **API locale.** Écoute locale seulement, jeton obligatoire, pas de CORS :
+  ne pas assouplir avant le TLS du Control Center. Un nouveau point d'accès
+  est documenté dans `documentation/api.md`.
 - Pas de `unsafe` (interdit par les lints du workspace).

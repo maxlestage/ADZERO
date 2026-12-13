@@ -91,10 +91,9 @@ impl Server {
         filter: FilterHandle,
         records: SyncSender<DetectionRecord>,
     ) -> io::Result<Server> {
-        let udp = UdpSocket::bind(config.listen)?;
+        let (udp, tcp) = bind_pair(config.listen)?;
         udp.set_read_timeout(Some(POLL))?;
         let udp_addr = udp.local_addr()?;
-        let tcp = TcpListener::bind(udp_addr)?;
         tcp.set_nonblocking(true)?;
         let tcp_addr = tcp.local_addr()?;
 
@@ -354,4 +353,20 @@ fn write_message(stream: &mut TcpStream, message: &[u8]) -> io::Result<()> {
     framed.extend_from_slice(&len.to_be_bytes());
     framed.extend_from_slice(message);
     stream.write_all(&framed)
+}
+
+/// Ouvre UDP et TCP sur le même port. Avec le port 0, le système choisit le
+/// port UDP, qui peut être déjà pris en TCP : on réessaie avec un autre.
+fn bind_pair(listen: SocketAddr) -> io::Result<(UdpSocket, TcpListener)> {
+    let attempts = if listen.port() == 0 { 32 } else { 1 };
+    let mut last = None;
+    for _ in 0..attempts {
+        let udp = UdpSocket::bind(listen)?;
+        match TcpListener::bind(udp.local_addr()?) {
+            Ok(tcp) => return Ok((udp, tcp)),
+            Err(e) if e.kind() == io::ErrorKind::AddrInUse => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
 }

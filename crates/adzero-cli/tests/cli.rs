@@ -363,3 +363,82 @@ fn serve_avec_une_liste_telechargee() {
         "la liste téléchargée doit être appliquée sans redémarrage"
     );
 }
+
+#[test]
+fn serve_avec_l_api_locale() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpStream, UdpSocket};
+    use std::process::Stdio;
+
+    let db = Db::new("serve-api");
+    let ads = db.file("ads.txt", "0.0.0.0 ads.example.com\n");
+    let token = db.ok(&["api", "token"]).trim().to_owned();
+    assert_eq!(token.len(), 64);
+    let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let upstream = silent.local_addr().unwrap().to_string();
+    assert!(
+        db.fails(&[
+            "serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--upstream",
+            &upstream,
+            "--ads",
+            &ads,
+            "--api",
+            "0.0.0.0:0",
+        ])
+        .contains("adresse locale")
+    );
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        .arg("--db")
+        .arg(db.0.join("adzero.db"))
+        .args([
+            "serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--upstream",
+            &upstream,
+            "--ads",
+            &ads,
+            "--api",
+            "127.0.0.1:0",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let api = lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find_map(|l| {
+            l.strip_prefix("API locale sur http://")
+                .and_then(|r| r.split('/').next())
+                .map(str::to_owned)
+        })
+        .unwrap();
+    let get = |path: &str, token: &str| -> String {
+        let mut stream = TcpStream::connect(&api).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    };
+    let status = get("/api/v1/status", &token);
+    assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+    assert!(status.contains("\"engine\":\"local\""));
+    assert!(get("/api/v1/status", "faux").starts_with("HTTP/1.1 401"));
+
+    let term = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(term.success());
+    assert!(child.wait().unwrap().success());
+}

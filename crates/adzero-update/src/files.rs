@@ -19,6 +19,15 @@ impl ListDir {
         Ok(ListDir { dir })
     }
 
+    /// Le dossier `lists` à côté de la base `db`.
+    pub fn beside(db: &Path) -> io::Result<ListDir> {
+        let parent = db
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        ListDir::new(parent.join("lists"))
+    }
+
     /// Le dossier.
     pub fn path(&self) -> &Path {
         &self.dir
