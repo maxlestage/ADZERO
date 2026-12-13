@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [[bin]]
@@ -18,7 +19,7 @@ adzero-core.workspace = true
 adzero-network.workspace = true
 adzero-rules.workspace = true
 adzero-storage.workspace = true
-adzero-update.workspace = true
+adzero-update = { workspace = true, features = ["http"] }
 clap.workspace = true
 ctrlc.workspace = true
 

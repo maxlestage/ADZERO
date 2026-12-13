@@ -1,5 +1,26 @@
 # Journal des modifications
 
+## 0.6.0 — moteur pour Android et Apple, licence
+
+- `adzero-ffi` : le moteur lié à Kotlin et Swift (UniFFI 0.33) — requêtes
+  DNS (`handleDns`), maintenance, état, pause, liste blanche, faux positifs,
+  historique, listes téléchargées, centre de compatibilité. Partageable
+  entre fils, jamais d'attente sur le chemin d'une réponse DNS.
+- Les listes sont téléchargées par l'application (`ListFetcher` : OkHttp,
+  `URLSession`) et validées par le moteur ; `adzero-update` n'embarque son
+  client HTTPS (`http`) que sur la passerelle. Taille bornée pour tout
+  téléchargeur.
+- Bibliothèques Android `arm64-v8a` et `x86_64` (pages de 16 Kio),
+  XCFramework iOS, simulateur et macOS. La CI fait tourner un programme
+  Kotlin et un programme Swift contre le moteur. tvOS : à venir.
+- `Maintenance::set_lists` : changer l'ensemble des listes sans redémarrer.
+- Correction : une liste remplacée deux fois dans le même intervalle de
+  date du système de fichiers (quelques millisecondes) n'était pas relue ;
+  une version de fichier se reconnaît maintenant aussi à son inode et à sa
+  taille.
+- Licence propriétaire (`LICENSE`), reprise dans les crates et le paquet
+  Debian (section `non-free/net`).
+
 ## 0.5.0 — phase 3 : paquets Debian
 
 - Paquets `.deb` `amd64` et `arm64` (`apps/gateway/debian/build.sh`) pour

@@ -1,6 +1,7 @@
 //! Téléchargement des listes.
 
 use std::net::IpAddr;
+#[cfg(feature = "http")]
 use std::time::Duration;
 
 /// Taille maximale d'une liste téléchargée (32 Mio).
@@ -51,6 +52,7 @@ fn is_loopback(rest: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+#[cfg(feature = "http")]
 /// Le téléchargement HTTP(S) : TLS par rustls (aws-lc-rs, échange de clés
 /// post-quantique) et les autorités de certification de Mozilla, délai
 /// global, taille bornée, gzip.
@@ -58,6 +60,7 @@ pub struct HttpFetcher {
     timeout: Duration,
 }
 
+#[cfg(feature = "http")]
 impl HttpFetcher {
     /// Un téléchargeur avec ce délai global par liste.
     pub fn new(timeout: Duration) -> HttpFetcher {
@@ -65,12 +68,14 @@ impl HttpFetcher {
     }
 }
 
+#[cfg(feature = "http")]
 impl Default for HttpFetcher {
     fn default() -> HttpFetcher {
         HttpFetcher::new(Duration::from_secs(120))
     }
 }
 
+#[cfg(feature = "http")]
 impl Fetcher for HttpFetcher {
     fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
         check_url(url)?;

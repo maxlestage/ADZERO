@@ -1,0 +1,35 @@
+[package]
+name = "adzero-ffi"
+description = "Liaison du moteur ADZERO pour Kotlin (Android) et Swift (Apple), par UniFFI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "adzero_ffi"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+# Générateur des liaisons : cargo run -p adzero-ffi --features bindgen --bin uniffi-bindgen -- generate ...
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+adzero-compatibility.workspace = true
+adzero-core.workspace = true
+adzero-network.workspace = true
+adzero-rules.workspace = true
+adzero-storage.workspace = true
+adzero-update.workspace = true
+thiserror.workspace = true
+uniffi = "0.33"
+
+[lints]
+workspace = true

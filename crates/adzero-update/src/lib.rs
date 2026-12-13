@@ -29,7 +29,9 @@ use adzero_storage::{ListSource, Store, StoreError};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-pub use fetch::{Fetched, Fetcher, HttpFetcher, MAX_LIST_BYTES, check_url};
+#[cfg(feature = "http")]
+pub use fetch::HttpFetcher;
+pub use fetch::{Fetched, Fetcher, MAX_LIST_BYTES, check_url};
 pub use files::ListDir;
 
 /// Une version téléchargée refusée.
@@ -152,6 +154,13 @@ pub fn update(
         Ok(Fetched::NotModified) => {
             store.record_list_check(&source.name, None, now)?;
             return Ok(UpdateOutcome::Unchanged);
+        }
+        // La borne vaut pour tout téléchargeur, y compris celui de l'application.
+        Ok(Fetched::Body { bytes, .. }) if bytes.len() > MAX_LIST_BYTES as usize => {
+            return fail(
+                store,
+                format!("liste trop grande : plus de {MAX_LIST_BYTES} octets"),
+            );
         }
         Ok(Fetched::Body { bytes, etag }) => (bytes, etag),
         Err(e) => return fail(store, e),

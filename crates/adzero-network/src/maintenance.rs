@@ -38,7 +38,7 @@ pub enum MaintenanceError {
     /// Erreur de la base.
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// Une liste illisible au démarrage.
+    /// Une liste illisible (au démarrage, ou dans un nouvel ensemble de listes).
     #[error("{} : {source}", path.display())]
     List {
         /// Le fichier.
@@ -52,7 +52,7 @@ pub enum MaintenanceError {
 /// elles-mêmes ne sont gardées qu'une fois, dans le jeu de règles partagé.
 struct ListState {
     file: ListFile,
-    modified: Option<SystemTime>,
+    stamp: Option<Stamp>,
     rules: usize,
     skipped: usize,
 }
@@ -109,7 +109,7 @@ impl Maintenance {
             .into_iter()
             .map(|file| ListState {
                 file,
-                modified: None,
+                stamp: None,
                 rules: 0,
                 skipped: 0,
             })
@@ -145,14 +145,40 @@ impl Maintenance {
             .collect()
     }
 
+    /// Remplace l'ensemble des listes (une source ajoutée, retirée,
+    /// désactivée) et installe le nouveau filtre. Si une liste est illisible,
+    /// rien ne change : les listes et les règles précédentes restent.
+    pub fn set_lists(&mut self, lists: Vec<ListFile>, now: UnixSeconds) -> Result<(), MaintenanceError> {
+        let previous = std::mem::replace(
+            &mut self.lists,
+            lists
+                .into_iter()
+                .map(|file| ListState {
+                    file,
+                    stamp: None,
+                    rules: 0,
+                    skipped: 0,
+                })
+                .collect(),
+        );
+        if let Err((path, source)) = self.reload_lists() {
+            self.lists = previous;
+            return Err(MaintenanceError::List { path, source });
+        }
+        // Les règles ont changé : le prochain instantané doit être installé.
+        self.snapshot = None;
+        self.refresh(now)?;
+        Ok(())
+    }
+
     /// Recharge les listes modifiées et relit la configuration ; installe un
     /// nouveau filtre si quelque chose a changé. Renvoie vrai dans ce cas.
     ///
     /// Une liste devenue illisible garde sa version précédente.
     pub fn refresh(&mut self, now: UnixSeconds) -> Result<bool, StoreError> {
         let lists_changed = self.lists.iter().any(|list| {
-            let modified = std::fs::metadata(&list.file.path).and_then(|m| m.modified()).ok();
-            modified.is_some() && modified != list.modified
+            let stamp = std::fs::metadata(&list.file.path).ok().map(|m| Stamp::of(&m));
+            stamp.is_some() && stamp != list.stamp
         });
         let lists_changed = lists_changed
             && match self.reload_lists() {
@@ -193,13 +219,13 @@ impl Maintenance {
         let mut base = RuleSet::new();
         let mut states = Vec::with_capacity(self.lists.len());
         for list in &self.lists {
-            let (modified, text) = read_list(&list.file).map_err(|e| (list.file.path.clone(), e))?;
+            let (stamp, text) = read_list(&list.file).map_err(|e| (list.file.path.clone(), e))?;
             let parsed = parse_list(&text);
             base.add_list_as(&parsed, list.file.category);
-            states.push((modified, parsed.rules.len(), parsed.skipped.len()));
+            states.push((stamp, parsed.rules.len(), parsed.skipped.len()));
         }
-        for (list, (modified, rules, skipped)) in self.lists.iter_mut().zip(states) {
-            list.modified = modified;
+        for (list, (stamp, rules, skipped)) in self.lists.iter_mut().zip(states) {
+            list.stamp = stamp;
             list.rules = rules;
             list.skipped = skipped;
         }
@@ -257,7 +283,32 @@ impl Maintenance {
     }
 }
 
-fn read_list(file: &ListFile) -> io::Result<(Option<SystemTime>, String)> {
-    let modified = std::fs::metadata(&file.path)?.modified().ok();
-    Ok((modified, std::fs::read_to_string(&file.path)?))
+/// Ce qui distingue deux versions d'un fichier de liste. La date seule ne
+/// suffit pas : sa résolution est de quelques millisecondes, et une mise à
+/// jour peut remplacer le fichier dans le même intervalle. Le remplacement
+/// atomique change l'inode ; la taille couvre les autres systèmes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+impl Stamp {
+    fn of(meta: &std::fs::Metadata) -> Stamp {
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Stamp {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+            inode,
+        }
+    }
+}
+
+fn read_list(file: &ListFile) -> io::Result<(Option<Stamp>, String)> {
+    let stamp = Stamp::of(&std::fs::metadata(&file.path)?);
+    Ok((Some(stamp), std::fs::read_to_string(&file.path)?))
 }

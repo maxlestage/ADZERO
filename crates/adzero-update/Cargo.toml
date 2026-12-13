@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]
@@ -13,7 +14,17 @@ adzero-rules.workspace = true
 adzero-storage.workspace = true
 sha2 = "0.11"
 thiserror.workspace = true
-ureq = "3.6"
+ureq = { version = "3.6", optional = true }
+
+[features]
+default = ["http"]
+## Téléchargeur HTTPS intégré (ureq, rustls). Sans lui, l'application
+## fournit le sien (trait `Fetcher`), par exemple celui du système.
+http = ["dep:ureq"]
+
+[[test]]
+name = "update"
+required-features = ["http"]
 
 [lints]
 workspace = true

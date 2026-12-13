@@ -1,0 +1,782 @@
+//! # ADZERO FFI — le moteur pour Android et Apple
+//!
+//! La liaison du moteur Rust pour Kotlin et Swift, générée par UniFFI. Les
+//! adaptateurs natifs (`VpnService` sur Android, Network Extension sur Apple)
+//! restent minimaux : ils reçoivent les requêtes DNS du système, les passent
+//! à [`Engine::handle_dns`] et appliquent la réponse. Toute la décision est
+//! ici, identique à celle de la passerelle.
+//!
+//! ## Cycle de vie
+//!
+//! 1. [`Engine::new`] ouvre la base (dans le conteneur de l'application) et
+//!    charge les listes.
+//! 2. Chaque requête DNS : [`Engine::handle_dns`]. Rapide, sans entrée/sortie,
+//!    appelable depuis plusieurs fils à la fois ; ne bloque jamais.
+//! 3. Toutes les quelques secondes : [`Engine::maintain`] écrit les détections
+//!    et relit la configuration (liste blanche, pause, listes modifiées).
+//! 4. À l'arrêt : [`Engine::flush`].
+//!
+//! ## Téléchargement des listes
+//!
+//! Le moteur n'embarque pas de client HTTP sur mobile : l'application fournit
+//! le sien ([`ListFetcher`], par `URLSession` ou OkHttp), qui suit les réglages
+//! du système (proxy, certificats). La validation et l'installation restent
+//! celles du moteur : une version douteuse n'entre jamais en service.
+
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use adzero_compatibility::Matrix;
+use adzero_core::time::now;
+use adzero_core::{DeviceKind, Statistics as CoreStatistics};
+use adzero_network::{Evaluation, FilterHandle, ListFile, Maintenance, MaintenanceError};
+use adzero_rules::{Domain, ListCategory};
+use adzero_storage::{Store, StoreError};
+use adzero_update::{Fetched, Fetcher, ListDir, UpdateError, UpdateOutcome, check_url};
+
+uniffi::setup_scaffolding!();
+
+/// Détections en attente d'écriture, au plus. Au-delà, elles sont perdues
+/// plutôt que de ralentir une réponse DNS.
+const QUEUE: usize = 10_000;
+/// Intervalle de purge de l'historique détaillé.
+const PURGE_EVERY: Duration = Duration::from_secs(86_400);
+
+// ---- Erreurs ---------------------------------------------------------------
+
+/// Une erreur du moteur, avec un message en français pour l'utilisateur
+/// (Kotlin : `e.message` ; Swift : la valeur associée).
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum EngineError {
+    /// La base locale.
+    #[error("{message}")]
+    Storage {
+        /// Message.
+        message: String,
+    },
+    /// Une liste de filtrage illisible.
+    #[error("{message}")]
+    List {
+        /// Message.
+        message: String,
+    },
+    /// Une valeur refusée (domaine, nom, adresse).
+    #[error("{message}")]
+    Invalid {
+        /// Message.
+        message: String,
+    },
+    /// Introuvable.
+    #[error("{message}")]
+    NotFound {
+        /// Message.
+        message: String,
+    },
+}
+
+impl From<StoreError> for EngineError {
+    fn from(e: StoreError) -> EngineError {
+        let message = e.to_string();
+        match e {
+            StoreError::NotFound(_) => EngineError::NotFound { message },
+            StoreError::InvalidName(_)
+            | StoreError::InvalidListName(_)
+            | StoreError::ListExists(_)
+            | StoreError::AddressTaken(_)
+            | StoreError::Inconsistent(_) => EngineError::Invalid { message },
+            StoreError::Sqlite(_) | StoreError::NewerSchema { .. } => EngineError::Storage { message },
+        }
+    }
+}
+
+impl From<MaintenanceError> for EngineError {
+    fn from(e: MaintenanceError) -> EngineError {
+        match e {
+            MaintenanceError::Store(e) => e.into(),
+            e @ MaintenanceError::List { .. } => EngineError::List {
+                message: e.to_string(),
+            },
+        }
+    }
+}
+
+impl From<UpdateError> for EngineError {
+    fn from(e: UpdateError) -> EngineError {
+        match e {
+            UpdateError::Store(e) => e.into(),
+            UpdateError::Io(e) => EngineError::List {
+                message: format!("fichier de liste : {e}"),
+            },
+        }
+    }
+}
+
+impl From<std::io::Error> for EngineError {
+    fn from(e: std::io::Error) -> EngineError {
+        EngineError::Storage {
+            message: e.to_string(),
+        }
+    }
+}
+
+fn invalid(message: impl Into<String>) -> EngineError {
+    EngineError::Invalid {
+        message: message.into(),
+    }
+}
+
+// ---- Types échangés ----------------------------------------------------------
+
+/// Catégorie d'une liste de filtrage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ListKind {
+    /// Domaines publicitaires.
+    Ads,
+    /// Traqueurs.
+    Trackers,
+}
+
+impl From<ListKind> for ListCategory {
+    fn from(kind: ListKind) -> ListCategory {
+        match kind {
+            ListKind::Ads => ListCategory::Ads,
+            ListKind::Trackers => ListCategory::Trackers,
+        }
+    }
+}
+
+impl From<ListCategory> for ListKind {
+    fn from(category: ListCategory) -> ListKind {
+        match category {
+            ListCategory::Ads => ListKind::Ads,
+            ListCategory::Trackers => ListKind::Trackers,
+        }
+    }
+}
+
+/// Une liste fournie avec l'application (fichier local).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BundledList {
+    /// Chemin du fichier.
+    pub path: String,
+    /// Catégorie.
+    pub kind: ListKind,
+}
+
+/// Configuration du moteur.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EngineConfig {
+    /// Chemin de la base SQLite, dans le conteneur de l'application. Les
+    /// listes téléchargées sont rangées à côté, dans `lists/`.
+    pub database: String,
+    /// Listes fournies avec l'application, en plus des listes téléchargées.
+    pub bundled_lists: Vec<BundledList>,
+}
+
+/// Ce que l'adaptateur doit faire d'une requête DNS.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum DnsVerdict {
+    /// La transmettre au résolveur du système, telle quelle.
+    Forward,
+    /// Répondre ce paquet, sans rien transmettre (domaine bloqué).
+    Respond {
+        /// La réponse DNS complète.
+        packet: Vec<u8>,
+    },
+}
+
+/// Statistiques cumulées.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Statistics {
+    /// Publicités détectées.
+    pub ads_detected: u64,
+    /// Publicités neutralisées.
+    pub ads_neutralized: u64,
+    /// Traqueurs bloqués.
+    pub trackers_blocked: u64,
+    /// Actions échouées.
+    pub failures: u64,
+    /// Temps économisé, seulement quand il a été mesuré.
+    pub time_saved_seconds: u64,
+}
+
+impl From<CoreStatistics> for Statistics {
+    fn from(s: CoreStatistics) -> Statistics {
+        Statistics {
+            ads_detected: s.ads_detected,
+            ads_neutralized: s.ads_neutralized,
+            trackers_blocked: s.trackers_blocked,
+            failures: s.failures,
+            time_saved_seconds: s.time_saved.as_secs(),
+        }
+    }
+}
+
+/// Une liste chargée.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LoadedList {
+    /// Chemin du fichier.
+    pub path: String,
+    /// Catégorie.
+    pub kind: ListKind,
+    /// Règles en service.
+    pub rules: u64,
+    /// Lignes écartées.
+    pub skipped: u64,
+}
+
+/// L'état du moteur.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EngineStatus {
+    /// Version du moteur.
+    pub version: String,
+    /// Protection active (pas en pause).
+    pub protection_active: bool,
+    /// Fin de la pause en cours (secondes Unix).
+    pub paused_until: Option<i64>,
+    /// Listes chargées.
+    pub lists: Vec<LoadedList>,
+    /// Statistiques.
+    pub statistics: Statistics,
+}
+
+/// Une détection de l'historique.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DetectionInfo {
+    /// Numéro (pour [`Engine::report_false_positive`]).
+    pub id: i64,
+    /// Date (secondes Unix).
+    pub at: i64,
+    /// Nature (slug stable : `ad-request`, `tracker`...).
+    pub kind: String,
+    /// Nature, en français.
+    pub kind_label: String,
+    /// Confiance, en pourcentage.
+    pub confidence: u8,
+    /// Action (slug stable : `block-request`, `report`...).
+    pub action: String,
+    /// Explication de la décision, en français.
+    pub explanation: String,
+    /// Domaine bloqué, seulement si la requête a été bloquée.
+    pub blocked_host: Option<String>,
+}
+
+/// Une source de liste téléchargée.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ListSourceInfo {
+    /// Nom court.
+    pub name: String,
+    /// Adresse HTTPS.
+    pub url: String,
+    /// Catégorie.
+    pub kind: ListKind,
+    /// Active.
+    pub enabled: bool,
+    /// Règles de la version en service.
+    pub rules: u64,
+    /// Dernière installation (secondes Unix).
+    pub last_updated: Option<i64>,
+    /// Erreur de la dernière vérification.
+    pub last_error: Option<String>,
+}
+
+/// Le résultat de la mise à jour d'une liste.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ListUpdateResult {
+    /// Nouvelle version en service.
+    Installed {
+        /// Ses règles.
+        rules: u64,
+        /// Celles de la version remplacée.
+        previous_rules: u64,
+    },
+    /// Déjà à jour.
+    Unchanged,
+    /// Version refusée (douteuse) ; la version en service reste.
+    Rejected {
+        /// Raison, en français.
+        reason: String,
+    },
+    /// Échec du téléchargement ; la version en service reste.
+    Failed {
+        /// Raison, en français.
+        reason: String,
+    },
+}
+
+/// La mise à jour d'une liste.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ListUpdate {
+    /// Nom de la source.
+    pub name: String,
+    /// Résultat.
+    pub result: ListUpdateResult,
+}
+
+impl From<UpdateOutcome> for ListUpdateResult {
+    fn from(outcome: UpdateOutcome) -> ListUpdateResult {
+        match outcome {
+            UpdateOutcome::Installed {
+                rules,
+                previous_rules,
+                ..
+            } => ListUpdateResult::Installed {
+                rules,
+                previous_rules,
+            },
+            UpdateOutcome::Unchanged => ListUpdateResult::Unchanged,
+            UpdateOutcome::Rejected(r) => ListUpdateResult::Rejected {
+                reason: r.to_string(),
+            },
+            UpdateOutcome::Failed(reason) => ListUpdateResult::Failed { reason },
+        }
+    }
+}
+
+// ---- Téléchargeur fourni par l'application ---------------------------------
+
+/// La réponse d'un téléchargement.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum FetchResult {
+    /// Inchangé depuis l'étiquette donnée (HTTP 304).
+    NotModified,
+    /// Le contenu (HTTP 200), avec son étiquette `ETag` s'il y en a une.
+    Body {
+        /// Contenu.
+        bytes: Vec<u8>,
+        /// Étiquette.
+        etag: Option<String>,
+    },
+}
+
+/// L'échec d'un téléchargement.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum FetchError {
+    /// Le téléchargement a échoué.
+    #[error("{reason}")]
+    Failed {
+        /// Raison, en français si possible.
+        reason: String,
+    },
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for FetchError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> FetchError {
+        FetchError::Failed {
+            reason: format!("téléchargeur de l'application : {}", e.reason),
+        }
+    }
+}
+
+/// Le téléchargeur de l'application (`URLSession`, OkHttp). Il fait un GET de
+/// `url` avec l'en-tête `If-None-Match: etag` si une étiquette est donnée, et
+/// refuse toute redirection hors HTTPS. Il est appelé depuis le fil qui a
+/// lancé [`Engine::update_lists`] : il peut bloquer.
+#[uniffi::export(with_foreign)]
+pub trait ListFetcher: Send + Sync {
+    /// Télécharge `url`.
+    fn fetch(&self, url: String, etag: Option<String>) -> Result<FetchResult, FetchError>;
+}
+
+struct ForeignFetcher(Arc<dyn ListFetcher>);
+
+impl Fetcher for ForeignFetcher {
+    fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+        check_url(url)?;
+        match self.0.fetch(url.to_owned(), etag.map(str::to_owned)) {
+            Ok(FetchResult::NotModified) => Ok(Fetched::NotModified),
+            Ok(FetchResult::Body { bytes, etag }) => Ok(Fetched::Body { bytes, etag }),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+// ---- Le moteur ---------------------------------------------------------------
+
+struct Background {
+    maintenance: Maintenance,
+    last_purge: Option<Instant>,
+}
+
+/// Le moteur ADZERO d'un appareil.
+#[derive(uniffi::Object)]
+pub struct Engine {
+    filter: FilterHandle,
+    records: SyncSender<adzero_storage::DetectionRecord>,
+    background: Mutex<Background>,
+    store: Mutex<Store>,
+    dir: ListDir,
+    bundled: Vec<ListFile>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Engine {
+    /// Les fichiers à charger : listes fournies, puis listes téléchargées
+    /// actives (un fichier vide tant qu'elles n'ont jamais été téléchargées).
+    fn list_files(&self, store: &Store) -> Result<Vec<ListFile>, EngineError> {
+        list_files(&self.bundled, &self.dir, store)
+    }
+
+    /// Recharge les listes si leur ensemble a changé ; les fichiers modifiés
+    /// sont relus par [`Engine::maintain`].
+    fn sync_lists(&self) -> Result<(), EngineError> {
+        let files = self.list_files(&lock(&self.store))?;
+        let mut background = lock(&self.background);
+        let loaded: Vec<PathBuf> = background
+            .maintenance
+            .lists()
+            .into_iter()
+            .map(|l| l.path)
+            .collect();
+        let wanted: Vec<&PathBuf> = files.iter().map(|f| &f.path).collect();
+        if loaded.iter().collect::<Vec<_>>() != wanted {
+            background.maintenance.set_lists(files, now())?;
+        } else {
+            background.maintenance.refresh(now())?;
+        }
+        Ok(())
+    }
+}
+
+fn list_files(bundled: &[ListFile], dir: &ListDir, store: &Store) -> Result<Vec<ListFile>, EngineError> {
+    let mut files = bundled.to_vec();
+    for source in store.list_sources()?.into_iter().filter(|s| s.enabled) {
+        files.push(ListFile {
+            path: dir.ensure_exists(&source.name)?,
+            category: source.category,
+        });
+    }
+    Ok(files)
+}
+
+fn parse_domain(text: &str) -> Result<Domain, EngineError> {
+    Domain::parse(text).map_err(|e| invalid(format!("« {text} » : {e}")))
+}
+
+#[uniffi::export]
+impl Engine {
+    /// Ouvre la base et charge les listes. Une liste illisible est une
+    /// erreur : mieux vaut le dire que filtrer moins sans prévenir.
+    #[uniffi::constructor]
+    pub fn new(config: EngineConfig) -> Result<Arc<Engine>, EngineError> {
+        let db = PathBuf::from(&config.database);
+        if let Some(parent) = db.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut store = Store::open(&db)?;
+        let matrix = Matrix::builtin();
+        store.sync_platforms(
+            matrix
+                .platforms()
+                .iter()
+                .map(|p| (p.slug.as_str(), p.name.as_str(), p.category.as_str())),
+        )?;
+        let dir = ListDir::beside(&db)?;
+        let bundled: Vec<ListFile> = config
+            .bundled_lists
+            .iter()
+            .map(|l| ListFile {
+                path: PathBuf::from(&l.path),
+                category: l.kind.into(),
+            })
+            .collect();
+        let files = list_files(&bundled, &dir, &store)?;
+        let filter = FilterHandle::default();
+        let (records, received) = sync_channel(QUEUE);
+        let maintenance = Maintenance::new(Store::open(&db)?, files, filter.clone(), received)?;
+        Ok(Arc::new(Engine {
+            filter,
+            records,
+            background: Mutex::new(Background {
+                maintenance,
+                last_purge: None,
+            }),
+            store: Mutex::new(store),
+            dir,
+            bundled,
+        }))
+    }
+
+    /// Ce qu'il faut faire de la requête DNS `packet`, émise par `client`
+    /// (adresse IP de l'appareil du réseau ; `None` pour cet appareil).
+    ///
+    /// Tout ce qui n'est pas compris avec certitude est transmis (fail-open).
+    pub fn handle_dns(&self, packet: Vec<u8>, client: Option<String>) -> DnsVerdict {
+        let client = client
+            .and_then(|c| IpAddr::from_str(&c).ok())
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        match self.filter.get().evaluate(&packet, client, now()) {
+            Evaluation::Forward => DnsVerdict::Forward,
+            Evaluation::ForwardAndRecord(record) => {
+                self.queue(record);
+                DnsVerdict::Forward
+            }
+            Evaluation::Block { response, record } => {
+                self.queue(record);
+                DnsVerdict::Respond { packet: response }
+            }
+        }
+    }
+
+    /// Écrit les détections, relit la configuration et les listes modifiées,
+    /// purge l'historique ancien une fois par jour. À appeler toutes les
+    /// quelques secondes. Renvoie vrai si le filtre a changé.
+    pub fn maintain(&self) -> Result<bool, EngineError> {
+        let mut background = lock(&self.background);
+        background.maintenance.flush();
+        let changed = background.maintenance.refresh(now())?;
+        if background.last_purge.is_none_or(|t| t.elapsed() >= PURGE_EVERY) {
+            background.maintenance.purge(now())?;
+            background.last_purge = Some(Instant::now());
+        }
+        Ok(changed)
+    }
+
+    /// Écrit les détections en attente (à l'arrêt). Renvoie leur nombre.
+    pub fn flush(&self) -> u64 {
+        let mut background = lock(&self.background);
+        let mut written = 0;
+        loop {
+            let n = background.maintenance.flush();
+            if n == 0 {
+                return written;
+            }
+            written += n as u64;
+        }
+    }
+
+    /// L'état du moteur.
+    pub fn status(&self) -> Result<EngineStatus, EngineError> {
+        let lists = lock(&self.background)
+            .maintenance
+            .lists()
+            .into_iter()
+            .map(|l| LoadedList {
+                path: l.path.to_string_lossy().into_owned(),
+                kind: l.category.into(),
+                rules: l.rules as u64,
+                skipped: l.skipped as u64,
+            })
+            .collect();
+        let store = lock(&self.store);
+        let paused_until = store.paused_until(now())?;
+        Ok(EngineStatus {
+            version: version(),
+            protection_active: paused_until.is_none(),
+            paused_until,
+            lists,
+            statistics: store.statistics()?.into(),
+        })
+    }
+
+    /// Met la protection en pause pendant `minutes` (une semaine au plus).
+    pub fn pause(&self, minutes: u32) -> Result<(), EngineError> {
+        if !(1..=7 * 24 * 60).contains(&minutes) {
+            return Err(invalid("la pause dure de 1 minute à 7 jours"));
+        }
+        lock(&self.store).pause_until(now() + i64::from(minutes) * 60)?;
+        self.maintain().map(drop)
+    }
+
+    /// Reprend la protection.
+    pub fn resume(&self) -> Result<(), EngineError> {
+        lock(&self.store).resume()?;
+        self.maintain().map(drop)
+    }
+
+    /// Ajoute `domain` (et ses sous-domaines) à la liste blanche. Renvoie
+    /// faux s'il y était déjà.
+    pub fn allow_domain(&self, domain: String) -> Result<bool, EngineError> {
+        let domain = parse_domain(&domain)?;
+        if domain.label_count() < 2 {
+            return Err(invalid(format!(
+                "« {domain} » couvrirait tout un domaine de premier niveau : indiquer un domaine précis"
+            )));
+        }
+        let added = lock(&self.store).allow_domain(&domain, now())?;
+        self.maintain()?;
+        Ok(added)
+    }
+
+    /// Retire `domain` de la liste blanche. Renvoie faux s'il n'y était pas.
+    pub fn disallow_domain(&self, domain: String) -> Result<bool, EngineError> {
+        let removed = lock(&self.store).disallow_domain(&parse_domain(&domain)?)?;
+        self.maintain()?;
+        Ok(removed)
+    }
+
+    /// La liste blanche.
+    pub fn allowed_domains(&self) -> Result<Vec<String>, EngineError> {
+        Ok(lock(&self.store)
+            .allowed_domains()?
+            .iter()
+            .map(|d| d.as_str().to_owned())
+            .collect())
+    }
+
+    /// Les `limit` dernières détections (500 au plus).
+    pub fn recent_detections(&self, limit: u32) -> Result<Vec<DetectionInfo>, EngineError> {
+        self.flush();
+        Ok(lock(&self.store)
+            .recent_detections(limit.clamp(1, 500))?
+            .into_iter()
+            .map(|(id, r)| DetectionInfo {
+                id,
+                at: r.at,
+                kind: r.kind.as_str().to_owned(),
+                kind_label: r.kind.label().to_owned(),
+                confidence: r.confidence.percent(),
+                action: r.decision.action.as_str().to_owned(),
+                explanation: r.decision.reason.explain().to_owned(),
+                blocked_host: r.blocked_host,
+            })
+            .collect())
+    }
+
+    /// Signale que la détection `id` était une erreur : le domaine bloqué
+    /// passe sur la liste blanche. Renvoie ce domaine, ou `None` si rien
+    /// n'avait été bloqué.
+    pub fn report_false_positive(&self, id: i64) -> Result<Option<String>, EngineError> {
+        let domain = lock(&self.store).report_false_positive(id, now())?;
+        self.maintain()?;
+        Ok(domain.map(|d| d.as_str().to_owned()))
+    }
+
+    /// Ajoute une source de liste à télécharger (HTTPS). Elle sert après sa
+    /// première mise à jour ([`Engine::update_lists`]).
+    pub fn add_list(&self, name: String, url: String, kind: ListKind) -> Result<(), EngineError> {
+        check_url(&url).map_err(invalid)?;
+        lock(&self.store).add_list_source(&name, &url, kind.into(), now())?;
+        self.sync_lists()
+    }
+
+    /// Retire une source et son fichier.
+    pub fn remove_list(&self, name: String) -> Result<(), EngineError> {
+        lock(&self.store).remove_list_source(&name)?;
+        self.sync_lists()?;
+        self.dir.remove(&name)?;
+        Ok(())
+    }
+
+    /// Active ou désactive une source.
+    pub fn set_list_enabled(&self, name: String, enabled: bool) -> Result<(), EngineError> {
+        lock(&self.store).set_list_source_enabled(&name, enabled)?;
+        self.sync_lists()
+    }
+
+    /// Les sources de listes téléchargées.
+    pub fn lists(&self) -> Result<Vec<ListSourceInfo>, EngineError> {
+        Ok(lock(&self.store)
+            .list_sources()?
+            .into_iter()
+            .map(|s| ListSourceInfo {
+                name: s.name,
+                url: s.url,
+                kind: s.category.into(),
+                enabled: s.enabled,
+                rules: s.rules,
+                last_updated: s.last_updated,
+                last_error: s.last_error,
+            })
+            .collect())
+    }
+
+    /// Met à jour les sources actives avec le téléchargeur de l'application.
+    /// Une version n'est installée que si elle est saine ; les nouvelles
+    /// versions servent aussitôt.
+    pub fn update_lists(&self, fetcher: Arc<dyn ListFetcher>) -> Result<Vec<ListUpdate>, EngineError> {
+        let fetcher = ForeignFetcher(fetcher);
+        let outcomes = {
+            let mut store = lock(&self.store);
+            adzero_update::update_all(&mut store, &self.dir, &fetcher, now())?
+        };
+        self.sync_lists()?;
+        Ok(outcomes
+            .into_iter()
+            .map(|(name, outcome)| ListUpdate {
+                name,
+                result: outcome.into(),
+            })
+            .collect())
+    }
+
+    /// Remet en service la version précédente de la liste `name`. Renvoie
+    /// ses règles.
+    pub fn rollback_list(&self, name: String) -> Result<u64, EngineError> {
+        let rules = {
+            let mut store = lock(&self.store);
+            let source = store.list_source(&name)?.ok_or_else(|| EngineError::NotFound {
+                message: format!("aucune liste « {name} »"),
+            })?;
+            match adzero_update::rollback(&mut store, &self.dir, &source, now())? {
+                Some((rules, _)) => rules,
+                None => return Err(invalid(format!("« {name} » n'a pas de version précédente"))),
+            }
+        };
+        self.sync_lists()?;
+        Ok(rules)
+    }
+}
+
+impl Engine {
+    fn queue(&self, record: adzero_storage::DetectionRecord) {
+        // Jamais d'attente sur le chemin d'une réponse DNS : si la file est
+        // pleine, la détection est perdue, pas la réponse.
+        let _ = self.records.try_send(record);
+    }
+}
+
+// ---- Fonctions libres --------------------------------------------------------
+
+/// La version du moteur.
+#[uniffi::export]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
+/// Ce que le centre de compatibilité annonce pour une plateforme et un type
+/// d'appareil.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Compatibility {
+    /// Statut (slug stable : `compatible`, `partial`, `unknown`...).
+    pub status: String,
+    /// Filtrage réseau (slug : `available`, `to-validate`...).
+    pub network_filtering: String,
+    /// Détection des publicités.
+    pub ad_detection: String,
+    /// Suppression automatique.
+    pub automatic_removal: String,
+    /// Contrôle du lecteur.
+    pub player_control: String,
+    /// Vrai seulement si un test documenté existe.
+    pub verified: bool,
+    /// Remarques.
+    pub notes: Option<String>,
+}
+
+/// La fiche de compatibilité de `platform` (slug, par exemple `netflix`) sur
+/// `device_kind` (slug, par exemple `android-tv`). Une combinaison sans fiche
+/// est « non testée » : rien n'est promis.
+#[uniffi::export]
+pub fn compatibility(platform: String, device_kind: String) -> Result<Compatibility, EngineError> {
+    let kind = DeviceKind::from_str(&device_kind)
+        .map_err(|_| invalid(format!("type d'appareil inconnu : « {device_kind} »")))?;
+    let entry = Matrix::builtin().entry(&platform, kind);
+    Ok(Compatibility {
+        status: entry.status.as_str().to_owned(),
+        network_filtering: entry.network_filtering.as_str().to_owned(),
+        ad_detection: entry.ad_detection.as_str().to_owned(),
+        automatic_removal: entry.automatic_removal.as_str().to_owned(),
+        player_control: entry.player_control.as_str().to_owned(),
+        verified: entry.verified.is_some(),
+        notes: entry.notes,
+    })
+}

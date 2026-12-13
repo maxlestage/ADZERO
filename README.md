@@ -5,7 +5,7 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phase 3 en cours, version 0.5.0.** Le moteur, les règles, le centre de
+> **État : phase 3 en cours, version 0.6.0.** Le moteur, les règles, le centre de
 > compatibilité, le stockage local, la passerelle DNS (`adzero serve`, service
 > systemd) et son API locale fonctionnent. Les applications mobiles et TV et la détection audiovisuelle
 > viendront dans les phases suivantes ([feuille de route](documentation/roadmap.md)).
@@ -48,6 +48,7 @@ Apple TV · Android TV · iPhone · iPad · Smart TV (via la passerelle)
 | [`adzero-network`](crates/adzero-network) | Serveur DNS filtrant de la passerelle |
 | [`adzero-update`](crates/adzero-update) | Mise à jour des listes, validation, retour arrière |
 | [`adzero-api`](crates/adzero-api) | API locale HTTP/JSON ([référence](documentation/api.md)) |
+| [`adzero-ffi`](crates/adzero-ffi) | Le moteur pour Kotlin et Swift ([guide](documentation/ffi.md)) |
 | [`adzero-cli`](crates/adzero-cli) | Commande `adzero` |
 
 Décisions verrouillées : [documentation/decisions.md](documentation/decisions.md).

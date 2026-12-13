@@ -3,6 +3,14 @@ Upstream-Name: ADZERO
 Source: https://github.com/maxlestage/ADZERO
 
 Files: *
-Copyright: les auteurs d'ADZERO
-License: non définie
- La licence d'ADZERO n'est pas encore choisie ; voir le dépôt.
+Copyright: 2026 Maxime Lestage
+License: proprietary
+ Licence propriétaire. Tous droits réservés.
+ .
+ Aucune licence n'est accordée. Sauf autorisation écrite et préalable du
+ titulaire des droits, il est interdit de copier, modifier, publier,
+ distribuer, concéder en sous-licence, vendre ou exploiter de toute autre
+ manière tout ou partie du logiciel, ainsi que d'en créer des œuvres
+ dérivées.
+ .
+ Le logiciel est fourni « en l'état », sans garantie d'aucune sorte.

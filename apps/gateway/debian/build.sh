@@ -58,7 +58,7 @@ Architecture: $arch
 Maintainer: $maintainer
 Installed-Size: $size
 Depends: libc6 (>= 2.30), systemd
-Section: net
+Section: non-free/net
 Priority: optional
 Homepage: https://github.com/maxlestage/ADZERO
 Description: passerelle DNS qui bloque publicités et traqueurs, en local

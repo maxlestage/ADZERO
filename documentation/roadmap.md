@@ -8,8 +8,8 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | 1. ADZERO CORE | Architecture Rust, types, décision, configuration, stockage | **Livrée (0.1.0)** |
 | 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | **Livrée (0.2.0, mises à jour des listes en 0.3.0)** |
 | 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0) ; mesures sur le matériel de référence à faire |
-| 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | À faire |
-| 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | À faire |
+| 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | Moteur lié à Kotlin (0.6.0) ; adaptateur `VpnService` à faire |
+| 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | Moteur lié à Swift, XCFramework iOS (0.6.0) ; Network Extension et tvOS à faire |
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
 | 7. ADZERO AI | Modèles locaux, réduction des faux positifs | À faire |
 | 8. ADZERO CONTROL CENTER | Tableau de bord, gestion centralisée, synchronisation | À faire |
@@ -28,6 +28,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | `adzero-dns` | 0.2.0 | Lecture des requêtes DNS, réponses de blocage, SERVFAIL |
 | `adzero-network` | 0.2.0 | Serveur DNS UDP/TCP, filtre, maintenance (lots, rechargement, purge) |
 | `adzero-update` | 0.3.0 | Mise à jour des listes : téléchargement, validation, installation atomique, retour arrière |
+| `adzero-ffi` | 0.6.0 | Le moteur pour Kotlin et Swift (UniFFI), bibliothèques Android et XCFramework ([guide](ffi.md)) |
 | `adzero-api` | 0.4.0 | API HTTP/JSON locale, authentifiée par jeton ([référence](api.md)) |
 
 ## Mesures (objectifs du §11)
@@ -54,12 +55,14 @@ la CI.
 1. **Passerelle de référence** : choisir le matériel (Raspberry Pi 4 ou 5,
    mini-PC), y installer le paquet et refaire les mesures du §11. Le binaire
    `arm64` n'a tourné qu'en émulation.
-2. **`adzero-ffi`** (phases 4-5) : liaison du moteur pour Kotlin et Swift
-   (UniFFI), puis `VpnService` et Network Extension.
+2. **Adaptateurs natifs** (phases 4-5), sur `adzero-ffi` livré en 0.6.0 :
+   `VpnService` (Android, Android TV), puis Network Extension (iOS, iPadOS) ;
+   tvOS demande une chaîne Rust nightly. Mesurer la mémoire sur l'appareil
+   (limite des Network Extension).
 
 ## Crates prévues ensuite
 
-`adzero-devices` (phase 3) ; `adzero-ffi` (phases 4-5) ;
+`adzero-devices` (phase 3) ;
 `adzero-detector`, `adzero-classifier`, `adzero-vision`, `adzero-audio`
 (phases 6-7) ; `adzero-sync`, `adzero-telemetry` (phase 8) ;
 `adzero-security` (phase 9, dont la signature des paquets de règles ADZERO).

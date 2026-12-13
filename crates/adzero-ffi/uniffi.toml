@@ -1,0 +1,9 @@
+# Noms des liaisons générées.
+[bindings.kotlin]
+package_name = "adzero.engine"
+cdylib_name = "adzero_ffi"
+
+[bindings.swift]
+module_name = "AdzeroEngine"
+ffi_module_name = "AdzeroEngineFFI"
+ffi_module_filename = "AdzeroEngineFFI"

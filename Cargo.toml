@@ -3,10 +3,11 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
+license = "LicenseRef-Proprietary"
 repository = "https://github.com/maxlestage/ADZERO"
 
 [workspace.dependencies]
@@ -16,8 +17,9 @@ adzero-compatibility = { path = "crates/adzero-compatibility" }
 adzero-storage = { path = "crates/adzero-storage" }
 adzero-dns = { path = "crates/adzero-dns" }
 adzero-network = { path = "crates/adzero-network" }
-adzero-update = { path = "crates/adzero-update" }
+adzero-update = { path = "crates/adzero-update", default-features = false }
 adzero-api = { path = "crates/adzero-api" }
+adzero-ffi = { path = "crates/adzero-ffi" }
 
 clap = { version = "4.6", features = ["derive", "env"] }
 ctrlc = { version = "3.5", features = ["termination"] }
