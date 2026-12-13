@@ -1,0 +1,15 @@
+[package]
+name = "adzero-core"
+description = "ADZERO CORE : types communs, politique de décision et statistiques."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

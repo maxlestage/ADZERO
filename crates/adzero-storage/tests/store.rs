@@ -1,0 +1,291 @@
+//! Tests du stockage local.
+
+#![allow(clippy::unwrap_used)]
+
+use std::time::Duration;
+
+use adzero_core::time::DAY;
+use adzero_core::{
+    Action, Capabilities, Confidence, Decision, Detection, DetectionKind, DeviceKind, Mode, Outcome, Policy,
+    Source, Target, decide,
+};
+use adzero_rules::Domain;
+use adzero_storage::{DetectionRecord, SCHEMA_VERSION, Store, StoreError};
+
+const NOW: i64 = 1_800_000_000;
+
+fn detection(kind: DetectionKind, target: Target) -> Detection {
+    Detection {
+        kind,
+        confidence: Confidence::CERTAIN,
+        source: Source::Network,
+        target,
+        platform: Some("youtube".to_owned()),
+        device: None,
+    }
+}
+
+fn request(host: &str) -> Target {
+    Target::Request {
+        host: host.to_owned(),
+    }
+}
+
+#[test]
+fn schema_cree_et_rouvert() {
+    let dir = std::env::temp_dir().join(format!("adzero-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("schema.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+        store.add_device("Salon", DeviceKind::AppleTv, NOW).unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.devices().unwrap().len(), 1);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn base_plus_recente_refusee() {
+    let dir = std::env::temp_dir().join(format!("adzero-test-new-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("newer.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let conn = rusqlite_open(&path);
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+    }
+    assert!(matches!(Store::open(&path), Err(StoreError::NewerSchema { .. })));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn rusqlite_open(path: &std::path::Path) -> rusqlite::Connection {
+    rusqlite::Connection::open(path).unwrap()
+}
+
+#[test]
+fn appareils() {
+    let store = Store::open_in_memory().unwrap();
+    let tv = store.add_device("  Salon ", DeviceKind::Tizen, NOW).unwrap();
+    let phone = store
+        .add_device("Téléphone", DeviceKind::Iphone, NOW + 1)
+        .unwrap();
+    assert_eq!(tv.name, "Salon");
+    assert_eq!(tv.mode, Mode::Gateway);
+    assert_eq!(phone.mode, Mode::Local);
+    assert_ne!(tv.id, phone.id);
+
+    store.rename_device(tv.id, "Télévision").unwrap();
+    store.set_device_excluded(tv.id, true).unwrap();
+    store.mark_synced(phone.id, "0.1.0", NOW + 5).unwrap();
+    let devices = store.devices().unwrap();
+    assert_eq!(devices[0].name, "Télévision");
+    assert!(devices[0].excluded);
+    assert_eq!(devices[1].engine_version.as_deref(), Some("0.1.0"));
+    assert_eq!(devices[1].last_sync_at, Some(NOW + 5));
+
+    assert!(matches!(
+        store.rename_device(tv.id, " "),
+        Err(StoreError::InvalidName(_))
+    ));
+    store.remove_device(tv.id).unwrap();
+    assert!(store.device(tv.id).unwrap().is_none());
+    assert!(matches!(store.remove_device(tv.id), Err(StoreError::NotFound(_))));
+}
+
+#[test]
+fn contexte_de_decision() {
+    let mut store = Store::open_in_memory().unwrap();
+    store.sync_platforms([("youtube", "YouTube", "video")]).unwrap();
+    let tv = store.add_device("Salon", DeviceKind::AndroidTv, NOW).unwrap();
+    let caps = Capabilities {
+        network_filtering: true,
+        official_skip: false,
+    };
+
+    let ctx = store.context(Some(tv.id), Some("youtube"), caps, NOW).unwrap();
+    assert!(!ctx.protection_paused && !ctx.device_excluded && !ctx.platform_allowlisted);
+
+    store.set_device_excluded(tv.id, true).unwrap();
+    store.set_platform_allowlisted("youtube", true).unwrap();
+    store.pause_until(NOW + 600).unwrap();
+    let ctx = store.context(Some(tv.id), Some("youtube"), caps, NOW).unwrap();
+    assert!(ctx.protection_paused && ctx.device_excluded && ctx.platform_allowlisted);
+
+    // La pause expire d'elle-même.
+    let ctx = store.context(None, None, caps, NOW + 601).unwrap();
+    assert!(!ctx.protection_paused);
+    store.resume().unwrap();
+    assert_eq!(store.paused_until(NOW).unwrap(), None);
+
+    // La liste blanche survit à une mise à jour du catalogue.
+    store
+        .sync_platforms([("youtube", "YouTube (nouveau nom)", "video")])
+        .unwrap();
+    assert_eq!(store.allowlisted_platforms().unwrap(), ["youtube"]);
+    assert!(store.set_platform_allowlisted("inconnue", true).is_err());
+}
+
+#[test]
+fn statistiques_et_temps_economise() {
+    let mut store = Store::open_in_memory().unwrap();
+    let blocked = Decision {
+        action: Action::BlockRequest,
+        reason: adzero_core::Reason::Blocked,
+    };
+    let reported = Decision {
+        action: Action::Report,
+        reason: adzero_core::Reason::NotSupported,
+    };
+
+    let d = detection(DetectionKind::AdRequest, request("ads.example.com"));
+    store
+        .record(&DetectionRecord::new(
+            &d,
+            blocked,
+            Outcome::Neutralized {
+                measured: Some(Duration::from_secs(15)),
+            },
+            NOW,
+        ))
+        .unwrap();
+    let d = detection(DetectionKind::MidRoll, Target::Playback);
+    store
+        .record(&DetectionRecord::new(
+            &d,
+            reported,
+            Outcome::NotNeutralized,
+            NOW + DAY,
+        ))
+        .unwrap();
+    let d = detection(DetectionKind::Tracker, request("t.example.net"));
+    store
+        .record(&DetectionRecord::new(
+            &d,
+            blocked,
+            Outcome::Neutralized { measured: None },
+            NOW,
+        ))
+        .unwrap();
+
+    let stats = store.statistics().unwrap();
+    assert_eq!(stats.ads_detected, 2);
+    assert_eq!(stats.ads_neutralized, 1);
+    assert_eq!(stats.trackers_blocked, 1);
+    assert_eq!(stats.time_saved, Duration::from_secs(15));
+
+    // Les statistiques survivent à la purge des détections.
+    assert_eq!(store.purge_detections_before(NOW + DAY).unwrap(), 2);
+    assert_eq!(store.recent_detections(10).unwrap().len(), 1);
+    assert_eq!(store.statistics().unwrap(), stats);
+}
+
+#[test]
+fn neutralisation_fictive_refusee() {
+    let mut store = Store::open_in_memory().unwrap();
+    let d = detection(DetectionKind::MidRoll, Target::Playback);
+    let reported = Decision {
+        action: Action::Report,
+        reason: adzero_core::Reason::NotSupported,
+    };
+    let record = DetectionRecord::new(
+        &d,
+        reported,
+        Outcome::Neutralized {
+            measured: Some(Duration::from_secs(60)),
+        },
+        NOW,
+    );
+    assert!(matches!(store.record(&record), Err(StoreError::Inconsistent(_))));
+    assert_eq!(store.statistics().unwrap().time_saved, Duration::ZERO);
+}
+
+#[test]
+fn aucune_donnee_de_visionnage() {
+    // Seul un domaine effectivement bloqué est gardé ; jamais un hôte simplement observé.
+    let mut store = Store::open_in_memory().unwrap();
+    let d = detection(DetectionKind::StreamInsertedAd, request("cdn.example.com"));
+    let decision = decide(
+        &d,
+        &adzero_core::Context {
+            capabilities: Capabilities {
+                network_filtering: true,
+                official_skip: true,
+            },
+            ..Default::default()
+        },
+        &Policy::DEFAULT,
+    );
+    assert_eq!(decision.action, Action::Report);
+    store
+        .record(&DetectionRecord::new(&d, decision, Outcome::NotNeutralized, NOW))
+        .unwrap();
+    let (_, record) = &store.recent_detections(1).unwrap()[0];
+    assert_eq!(record.blocked_host, None);
+    assert_eq!(record.decision, decision);
+}
+
+#[test]
+fn faux_positif_restaure() {
+    let mut store = Store::open_in_memory().unwrap();
+    let d = detection(DetectionKind::AdRequest, request("api.example.com"));
+    let blocked = Decision {
+        action: Action::BlockRequest,
+        reason: adzero_core::Reason::Blocked,
+    };
+    let id = store
+        .record(&DetectionRecord::new(
+            &d,
+            blocked,
+            Outcome::Neutralized { measured: None },
+            NOW,
+        ))
+        .unwrap();
+
+    let domain = store.report_false_positive(id, NOW + 1).unwrap();
+    assert_eq!(domain.as_ref().map(Domain::as_str), Some("api.example.com"));
+    assert_eq!(
+        store.allowed_domains().unwrap(),
+        [Domain::parse("api.example.com").unwrap()]
+    );
+    assert_eq!(store.security_events(5).unwrap()[0].1, "false-positive");
+    assert!(matches!(
+        store.report_false_positive(999, NOW),
+        Err(StoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn liste_blanche_par_domaine() {
+    let store = Store::open_in_memory().unwrap();
+    let domain = Domain::parse("ok.example.com").unwrap();
+    assert!(store.allow_domain(&domain, NOW).unwrap());
+    assert!(!store.allow_domain(&domain, NOW).unwrap());
+    assert_eq!(store.allowed_domains().unwrap(), std::slice::from_ref(&domain));
+    assert!(store.disallow_domain(&domain).unwrap());
+    assert!(!store.disallow_domain(&domain).unwrap());
+    assert!(store.allowed_domains().unwrap().is_empty());
+}
+
+#[test]
+fn appareil_supprime_detections_conservees() {
+    let mut store = Store::open_in_memory().unwrap();
+    let tv = store.add_device("Salon", DeviceKind::AndroidTv, NOW).unwrap();
+    let mut d = detection(DetectionKind::PreRoll, Target::Playback);
+    d.device = Some(tv.id);
+    let reported = Decision {
+        action: Action::Report,
+        reason: adzero_core::Reason::NotSupported,
+    };
+    store
+        .record(&DetectionRecord::new(&d, reported, Outcome::NotNeutralized, NOW))
+        .unwrap();
+    store.remove_device(tv.id).unwrap();
+    let (_, record) = &store.recent_detections(1).unwrap()[0];
+    assert_eq!(record.device, None);
+    assert_eq!(record.kind, DetectionKind::PreRoll);
+}

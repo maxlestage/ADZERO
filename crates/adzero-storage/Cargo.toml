@@ -1,0 +1,20 @@
+[package]
+name = "adzero-storage"
+description = "Stockage local ADZERO (SQLite) : appareils, exceptions, détections, statistiques."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+adzero-core.workspace = true
+adzero-rules.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true
+
+[lints]
+workspace = true

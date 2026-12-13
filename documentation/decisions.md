@@ -1,0 +1,84 @@
+# Décisions de conception verrouillées
+
+Validées le 13 décembre 2026, au lancement du développement. Une décision
+verrouillée ne change que par une nouvelle entrée datée dans ce fichier, qui
+dit ce qu'elle remplace et pourquoi.
+
+## D1. Infrastructure : hybride, cloud facultatif
+
+**Choix retenu :** hybride avec cloud facultatif, conçu « local d'abord ».
+
+- Toutes les fonctions locales (filtrage, détection, décision, statistiques,
+  historique) marchent sans réseau ni compte. La base SQLite locale est la
+  source de vérité.
+- Le cloud ne sert qu'à des services facultatifs : synchronisation chiffrée
+  entre appareils (ADZERO SYNC), distribution des règles et des modèles
+  (ADZERO UPDATE). Un utilisateur qui le refuse garde un produit complet en
+  mode local.
+- Écartés : « cloud centralisé » (contraire à la confidentialité et au
+  fonctionnement hors ligne) ; « 100 % local » strict (pas de mise à jour
+  rapide des règles ni de synchronisation, pourtant demandées aux §4.5 et §14).
+
+## D2. Langages : Rust pour le moteur, Swift et Kotlin pour les adaptateurs
+
+**Choix retenu :** Rust intégral pour le moteur ; Swift (iOS, iPadOS, tvOS) et
+Kotlin (Android, Android TV) uniquement comme adaptateurs système.
+
+- Toute la logique métier (règles, décisions, classification, statistiques,
+  stockage) est dans les crates Rust.
+- Un adaptateur ne fait que relier le moteur à l'API du système :
+  `NEPacketTunnelProvider` / `NEDNSProxyProvider` côté Apple, `VpnService`
+  côté Android. Il ne prend aucune décision.
+- Écarté : « Rust uniquement » — impossible, car Network Extension et
+  `VpnService` exigent du code Swift ou Kotlin enregistré auprès du système.
+
+## D3. Passerelle : facultative, fonctionnalités réseau complètes
+
+**Choix retenu :** la passerelle Linux est facultative et offre toutes les
+fonctions réseau.
+
+- Elle protège les appareils qui ne peuvent rien héberger (Smart TV Tizen et
+  webOS) : c'est le mode `gateway` des appareils (`DeviceKind::default_mode`).
+- Les appareils qui le permettent (iPhone, iPad, Android) fonctionnent seuls
+  en mode `local`.
+- Écartés : passerelle obligatoire (barrière à l'entrée) ; applications
+  seules (pas de couverture des Smart TV).
+
+## D4. Les autres décisions du §22
+
+| Élément | Décision |
+|---|---|
+| Nom | ADZERO |
+| Moteur | ADZERO CORE (`crates/adzero-core`) |
+| IA | Locale ; aucune vidéo envoyée à un serveur |
+| Base de données | SQLite (`crates/adzero-storage`) |
+| Synchronisation | Facultative et chiffrée |
+| Applications | iOS, iPadOS, tvOS, Android, Android TV |
+| Modèle économique | Free + Premium + Lifetime (prix à valider) |
+| Fonctionnement | Automatique lorsque le système le permet |
+
+## D5. Règles de sûreté inscrites dans le code
+
+Ces règles du cahier des charges sont appliquées par le moteur et protégées
+par des tests de non-régression :
+
+1. **Dans le doute, rien.** Sous le seuil d'action (95 % par défaut), une
+   détection est au plus signalée (`adzero_core::decide`).
+2. **Aucune action hors de celles autorisées.** `Action` ne connaît que :
+   ne rien faire, signaler, bloquer une requête, utiliser le saut **officiel**
+   d'un lecteur. Couper un segment vidéo ou toucher aux DRM n'existe pas.
+3. **Une publicité intégrée au flux n'est jamais bloquée par le réseau** : ses
+   segments arrivent avec ceux du programme, la bloquer couperait le film.
+4. **Une exception l'emporte toujours sur un blocage** (`adzero_rules::RuleSet`).
+5. **Une règle de portée incertaine est écartée**, pas élargie au domaine
+   entier ; une règle d'un seul label (`com`) est refusée.
+6. **Aucune compatibilité annoncée sans test documenté.** Le référentiel est
+   refusé au chargement si une fiche affirme une compatibilité ou une capacité
+   sans vérification (`adzero_compatibility::Matrix`). Sans test validé,
+   aucun saut n'est jamais demandé à un lecteur.
+7. **Le temps économisé n'est compté que s'il est mesuré** sur une publicité
+   effectivement neutralisée ; la base refuse un résultat « neutralisé » pour
+   une action qui ne neutralise rien.
+8. **Aucune donnée de visionnage n'est stockée.** Une détection ne porte ni
+   titre ni contenu ; un nom d'hôte n'est gardé que pour une requête
+   publicitaire effectivement bloquée, afin de pouvoir corriger un faux positif.

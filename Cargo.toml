@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+repository = "https://github.com/maxlestage/ADZERO"
+
+[workspace.dependencies]
+adzero-core = { path = "crates/adzero-core" }
+adzero-rules = { path = "crates/adzero-rules" }
+adzero-compatibility = { path = "crates/adzero-compatibility" }
+adzero-storage = { path = "crates/adzero-storage" }
+
+clap = { version = "4.6", features = ["derive"] }
+getrandom = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+toml = "1.2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,22 @@
+[package]
+name = "adzero-cli"
+description = "La commande adzero : administration locale (passerelle Linux, développement)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "adzero"
+path = "src/main.rs"
+
+[dependencies]
+adzero-compatibility.workspace = true
+adzero-core.workspace = true
+adzero-rules.workspace = true
+adzero-storage.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true

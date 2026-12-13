@@ -1,0 +1,79 @@
+# Centre de compatibilité ADZERO
+#
+# Ce fichier est le référentiel livré avec ADZERO. Il ne contient que des
+# informations vérifiées : une combinaison plateforme/appareil absente est
+# « Compatibilité inconnue ».
+#
+# Règles (vérifiées par `cargo test`) :
+# - le statut `compatible` ou `partial` exige une vérification (`verified`) ;
+# - une capacité `available` exige une vérification ;
+# - chaque changement de statut ajoute une ligne à `history`.
+#
+# Valeurs de `status` : compatible, partial, experimental, incompatible, unknown
+# Valeurs des capacités : available, partial, to-validate, not-guaranteed,
+#                         unavailable, unknown
+# Appareils : apple-tv, android-tv, google-tv, iphone, ipad, tizen, webos,
+#             gateway, other
+
+[[platforms]]
+slug = "netflix"
+name = "Netflix"
+category = "streaming"
+
+[[platforms]]
+slug = "disney-plus"
+name = "Disney+"
+category = "streaming"
+
+[[platforms]]
+slug = "hbo-max"
+name = "HBO Max"
+category = "streaming"
+
+[[platforms]]
+slug = "prime-video"
+name = "Prime Video"
+category = "streaming"
+
+[[platforms]]
+slug = "apple-tv-plus"
+name = "Apple TV+"
+category = "streaming"
+
+[[platforms]]
+slug = "youtube"
+name = "YouTube"
+category = "video"
+
+[[platforms]]
+slug = "tnt"
+name = "TNT"
+category = "television"
+
+[[platforms]]
+slug = "iptv"
+name = "Chaînes IPTV autorisées"
+category = "television"
+
+[[platforms]]
+slug = "replay"
+name = "Services de replay compatibles"
+category = "replay"
+
+[[platforms]]
+slug = "smart-tv-apps"
+name = "Applications Smart TV compatibles"
+category = "connected-tv"
+
+# Fiche d'exemple du cahier des charges, à compléter après validation
+# technique. Tant qu'aucun test n'est documenté, le statut reste « unknown ».
+[[entries]]
+platform = "netflix"
+device = "android-tv"
+status = "unknown"
+network_filtering = "to-validate"
+ad_detection = "to-validate"
+automatic_removal = "not-guaranteed"
+player_control = "unavailable"
+notes = "Fiche à compléter après validation technique. Aucun contrôle du lecteur par défaut."
+history = ["2026-12-13 : fiche créée, aucun test réalisé"]

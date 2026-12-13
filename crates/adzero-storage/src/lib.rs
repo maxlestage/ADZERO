@@ -1,0 +1,654 @@
+//! # Stockage local ADZERO
+//!
+//! Une base SQLite par installation (passerelle ou appareil). Elle fonctionne
+//! sans réseau ni compte : c'est la source de vérité du mode local.
+//!
+//! Aucune donnée de visionnage n'est enregistrée : une détection garde sa
+//! nature, sa confiance, sa source, la plateforme, l'appareil, la décision et
+//! le résultat, jamais le programme regardé.
+
+use std::path::Path;
+use std::str::FromStr;
+use std::time::Duration;
+
+use adzero_core::decision::Reason;
+use adzero_core::device::{InvalidName, validate_name};
+use adzero_core::time::{UnixSeconds, day_of};
+use adzero_core::{
+    Action, Capabilities, Confidence, Context, Decision, Detection, DetectionKind, Device, DeviceId,
+    DeviceKind, Mode, Outcome, OutcomeKind, Source, Statistics, Target,
+};
+use adzero_rules::Domain;
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use thiserror::Error;
+
+/// La version du schéma que cette version d'ADZERO sait lire.
+pub const SCHEMA_VERSION: i64 = 1;
+
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+
+const PAUSED_UNTIL: &str = "protection.paused_until";
+
+/// Une erreur de stockage.
+#[derive(Debug, Error)]
+pub enum StoreError {
+    /// Erreur SQLite.
+    #[error("base de données : {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// La base a été créée par une version plus récente d'ADZERO.
+    #[error(
+        "la base est au schéma {found}, plus récent que le schéma {SCHEMA_VERSION} de cette version d'ADZERO"
+    )]
+    NewerSchema {
+        /// Le schéma trouvé.
+        found: i64,
+    },
+    /// L'élément demandé n'existe pas.
+    #[error("{0} introuvable")]
+    NotFound(String),
+    /// Nom d'appareil invalide.
+    #[error(transparent)]
+    InvalidName(#[from] InvalidName),
+    /// Un enregistrement incohérent, refusé.
+    #[error("enregistrement incohérent : {0}")]
+    Inconsistent(&'static str),
+}
+
+/// Résultat d'une opération de stockage.
+pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// Une détection telle qu'elle est enregistrée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectionRecord {
+    /// Date.
+    pub at: UnixSeconds,
+    /// Nature.
+    pub kind: DetectionKind,
+    /// Confiance.
+    pub confidence: Confidence,
+    /// Source.
+    pub source: Source,
+    /// Plateforme.
+    pub platform: Option<String>,
+    /// Appareil.
+    pub device: Option<DeviceId>,
+    /// Décision prise.
+    pub decision: Decision,
+    /// Résultat constaté.
+    pub outcome: Outcome,
+    /// Domaine bloqué, seulement pour une requête effectivement bloquée.
+    pub blocked_host: Option<String>,
+}
+
+impl DetectionRecord {
+    /// L'enregistrement d'une détection, de sa décision et de son résultat.
+    ///
+    /// Le nom d'hôte n'est gardé que si la requête a été bloquée.
+    pub fn new(
+        detection: &Detection,
+        decision: Decision,
+        outcome: Outcome,
+        at: UnixSeconds,
+    ) -> DetectionRecord {
+        let blocked_host = match (&detection.target, decision.action) {
+            (Target::Request { host }, Action::BlockRequest) => Some(host.clone()),
+            _ => None,
+        };
+        DetectionRecord {
+            at,
+            kind: detection.kind,
+            confidence: detection.confidence,
+            source: detection.source,
+            platform: detection.platform.clone(),
+            device: detection.device,
+            decision,
+            outcome,
+            blocked_host,
+        }
+    }
+}
+
+/// La base locale.
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    /// Ouvre (ou crée) la base `path` et la met au schéma courant.
+    pub fn open(path: impl AsRef<Path>) -> Result<Store> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Store::init(conn)
+    }
+
+    /// Une base en mémoire, pour les tests.
+    pub fn open_in_memory() -> Result<Store> {
+        Store::init(Connection::open_in_memory()?)
+    }
+
+    fn init(mut conn: Connection) -> Result<Store> {
+        conn.pragma_update(None, "foreign_keys", true)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        migrate(&mut conn)?;
+        Ok(Store { conn })
+    }
+
+    /// La version du schéma de la base.
+    pub fn schema_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))?)
+    }
+
+    // ---- Appareils -------------------------------------------------------
+
+    /// Enregistre un appareil avec un nouvel identifiant aléatoire.
+    pub fn add_device(&self, name: &str, kind: DeviceKind, now: UnixSeconds) -> Result<Device> {
+        let device = Device {
+            id: DeviceId::random(),
+            name: validate_name(name)?,
+            kind,
+            mode: kind.default_mode(),
+            engine_version: None,
+            profile: "default".to_owned(),
+            excluded: false,
+            created_at: now,
+            last_sync_at: None,
+        };
+        self.conn.execute(
+            "INSERT INTO devices (id, name, kind, mode, profile, excluded, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+            params![
+                device.id.to_string(),
+                device.name,
+                device.kind.as_str(),
+                device.mode.as_str(),
+                device.profile,
+                device.created_at
+            ],
+        )?;
+        Ok(device)
+    }
+
+    /// Les appareils, par ordre d'enregistrement.
+    pub fn devices(&self) -> Result<Vec<Device>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{DEVICE_COLUMNS} ORDER BY created_at, rowid"))?;
+        let devices = stmt
+            .query_map([], device_from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(devices)
+    }
+
+    /// L'appareil `id`.
+    pub fn device(&self, id: DeviceId) -> Result<Option<Device>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{DEVICE_COLUMNS} WHERE id = ?1"),
+                [id.to_string()],
+                device_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Renomme l'appareil `id`.
+    pub fn rename_device(&self, id: DeviceId, name: &str) -> Result<()> {
+        let name = validate_name(name)?;
+        self.update_device(id, "UPDATE devices SET name = ?2 WHERE id = ?1", &name)
+    }
+
+    /// Exclut l'appareil `id` de la protection, ou l'y remet.
+    pub fn set_device_excluded(&self, id: DeviceId, excluded: bool) -> Result<()> {
+        self.update_device(id, "UPDATE devices SET excluded = ?2 WHERE id = ?1", &excluded)
+    }
+
+    /// Note une synchronisation de l'appareil `id` avec la version de moteur `version`.
+    pub fn mark_synced(&self, id: DeviceId, version: &str, now: UnixSeconds) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE devices SET engine_version = ?2, last_sync_at = ?3 WHERE id = ?1",
+            params![id.to_string(), version, now],
+        )?;
+        found(changed, || format!("appareil {id}"))
+    }
+
+    /// Supprime l'appareil `id` ; ses détections passées restent, sans appareil.
+    pub fn remove_device(&self, id: DeviceId) -> Result<()> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM devices WHERE id = ?1", [id.to_string()])?;
+        found(changed, || format!("appareil {id}"))
+    }
+
+    fn update_device(&self, id: DeviceId, sql: &str, value: &dyn rusqlite::ToSql) -> Result<()> {
+        let changed = self.conn.execute(sql, params![id.to_string(), value])?;
+        found(changed, || format!("appareil {id}"))
+    }
+
+    // ---- Plateformes -----------------------------------------------------
+
+    /// Met à jour le catalogue des plateformes (slug, nom, catégorie) ; la
+    /// liste blanche de l'utilisateur est conservée.
+    pub fn sync_platforms<'a>(
+        &mut self,
+        platforms: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "INSERT INTO platforms (slug, name, category) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (slug) DO UPDATE SET name = excluded.name, category = excluded.category",
+            )?;
+            for (slug, name, category) in platforms {
+                stmt.execute([slug, name, category])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Met la plateforme `slug` sur la liste blanche, ou l'en retire.
+    pub fn set_platform_allowlisted(&self, slug: &str, allowlisted: bool) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE platforms SET allowlisted = ?2 WHERE slug = ?1",
+            params![slug, allowlisted],
+        )?;
+        found(changed, || format!("plateforme « {slug} »"))
+    }
+
+    /// Les plateformes sur liste blanche.
+    pub fn allowlisted_platforms(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT slug FROM platforms WHERE allowlisted = 1 ORDER BY slug")?;
+        let slugs = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(slugs)
+    }
+
+    /// Le nombre de plateformes au catalogue.
+    pub fn platform_count(&self) -> Result<u64> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM platforms", [], |row| row.get(0))?;
+        Ok(unsigned(count))
+    }
+
+    // ---- Liste blanche par domaine ---------------------------------------
+
+    /// Ajoute `domain` à la liste blanche ; faux s'il y était déjà.
+    pub fn allow_domain(&self, domain: &Domain, now: UnixSeconds) -> Result<bool> {
+        self.insert_allow(domain, "user", now)
+    }
+
+    /// Retire `domain` de la liste blanche, quelle que soit l'origine de
+    /// l'exception ; faux s'il n'y était pas.
+    pub fn disallow_domain(&self, domain: &Domain) -> Result<bool> {
+        let changed = self.conn.execute(
+            "DELETE FROM rules WHERE kind = 'allow' AND domain = ?1",
+            [domain.as_str()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Les domaines de la liste blanche.
+    pub fn allowed_domains(&self) -> Result<Vec<Domain>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT domain FROM rules WHERE kind = 'allow' ORDER BY domain")?;
+        let domains = stmt
+            .query_map([], |row| parse_column(row, 0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(domains)
+    }
+
+    fn insert_allow(&self, domain: &Domain, origin: &str, now: UnixSeconds) -> Result<bool> {
+        let changed = self.conn.execute(
+            "INSERT OR IGNORE INTO rules (kind, domain, origin, created_at) VALUES ('allow', ?1, ?2, ?3)",
+            params![domain.as_str(), origin, now],
+        )?;
+        Ok(changed > 0)
+    }
+
+    // ---- Pause -----------------------------------------------------------
+
+    /// Met la protection en pause jusqu'à `until`.
+    pub fn pause_until(&self, until: UnixSeconds) -> Result<()> {
+        self.set_setting(PAUSED_UNTIL, &until.to_string())
+    }
+
+    /// Reprend la protection.
+    pub fn resume(&self) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM settings WHERE key = ?1", [PAUSED_UNTIL])?;
+        Ok(())
+    }
+
+    /// La fin de la pause en cours à la date `now`, s'il y en a une.
+    pub fn paused_until(&self, now: UnixSeconds) -> Result<Option<UnixSeconds>> {
+        let until = self
+            .setting(PAUSED_UNTIL)?
+            .and_then(|v| v.parse::<UnixSeconds>().ok());
+        Ok(until.filter(|until| *until > now))
+    }
+
+    // ---- Préférences -----------------------------------------------------
+
+    /// La préférence `key`.
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Change la préférence `key`.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    // ---- Décision --------------------------------------------------------
+
+    /// Le contexte de décision pour cet appareil et cette plateforme, à la
+    /// date `now`, avec les capacités données par le centre de compatibilité.
+    pub fn context(
+        &self,
+        device: Option<DeviceId>,
+        platform: Option<&str>,
+        capabilities: Capabilities,
+        now: UnixSeconds,
+    ) -> Result<Context> {
+        let device_excluded = match device {
+            Some(id) => self
+                .conn
+                .query_row(
+                    "SELECT excluded FROM devices WHERE id = ?1",
+                    [id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(false),
+            None => false,
+        };
+        let platform_allowlisted = match platform {
+            Some(slug) => self
+                .conn
+                .query_row(
+                    "SELECT allowlisted FROM platforms WHERE slug = ?1",
+                    [slug],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(false),
+            None => false,
+        };
+        Ok(Context {
+            capabilities,
+            protection_paused: self.paused_until(now)?.is_some(),
+            device_excluded,
+            platform_allowlisted,
+        })
+    }
+
+    // ---- Détections et statistiques --------------------------------------
+
+    /// Enregistre une détection et met à jour les statistiques du jour, en
+    /// une seule transaction. Renvoie l'identifiant de l'enregistrement.
+    ///
+    /// Un résultat « neutralisé » est refusé si l'action ne neutralise rien :
+    /// le temps économisé ne peut venir que d'une neutralisation réelle.
+    pub fn record(&mut self, record: &DetectionRecord) -> Result<i64> {
+        if record.outcome.kind() == OutcomeKind::Neutralized && !record.decision.action.neutralizes() {
+            return Err(StoreError::Inconsistent(
+                "résultat « neutralisé » pour une action qui ne neutralise rien",
+            ));
+        }
+        let measured_ms = record.outcome.measured().map(millis);
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO detections
+               (at, kind, confidence, source, platform, device_id, action, reason, outcome, measured_ms, blocked_host)
+             VALUES (?1, ?2, ?3, ?4, ?5,
+                     (SELECT id FROM devices WHERE id = ?6),
+                     ?7, ?8, ?9, ?10, ?11)",
+            params![
+                record.at,
+                record.kind.as_str(),
+                record.confidence.percent(),
+                record.source.as_str(),
+                record.platform,
+                record.device.map(|d| d.to_string()),
+                record.decision.action.as_str(),
+                record.decision.reason.as_str(),
+                record.outcome.kind().as_str(),
+                measured_ms,
+                record.blocked_host,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+        add_statistics(
+            &tx,
+            day_of(record.at),
+            Statistics::of(record.kind, record.outcome),
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Les `limit` détections les plus récentes, avec leur identifiant.
+    pub fn recent_detections(&self, limit: u32) -> Result<Vec<(i64, DetectionRecord)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, at, kind, confidence, source, platform, device_id, action, reason, outcome,
+                    measured_ms, blocked_host
+             FROM detections ORDER BY at DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map([limit], |row| Ok((row.get(0)?, detection_from_row(row)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Supprime les détections antérieures à `before` ; les statistiques
+    /// agrégées sont conservées. Renvoie le nombre de détections supprimées.
+    pub fn purge_detections_before(&self, before: UnixSeconds) -> Result<usize> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM detections WHERE at < ?1", [before])?)
+    }
+
+    /// Signale que la détection `id` était un faux positif : le domaine
+    /// bloqué passe sur la liste blanche, ce qui rétablit le fonctionnement
+    /// normal. Renvoie ce domaine, ou `None` si rien n'avait été bloqué.
+    pub fn report_false_positive(&self, id: i64, now: UnixSeconds) -> Result<Option<Domain>> {
+        let host: Option<Option<String>> = self
+            .conn
+            .query_row("SELECT blocked_host FROM detections WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(host) = host else {
+            return Err(StoreError::NotFound(format!("détection {id}")));
+        };
+        let Some(domain) = host.as_deref().and_then(|h| Domain::parse(h).ok()) else {
+            return Ok(None);
+        };
+        self.insert_allow(&domain, "false-positive", now)?;
+        self.log_security_event(
+            "false-positive",
+            &format!("{domain} ajouté à la liste blanche"),
+            now,
+        )?;
+        Ok(Some(domain))
+    }
+
+    /// Les statistiques cumulées depuis l'installation.
+    pub fn statistics(&self) -> Result<Statistics> {
+        Ok(self.conn.query_row(
+            "SELECT coalesce(sum(ads_detected), 0), coalesce(sum(ads_neutralized), 0),
+                    coalesce(sum(trackers_blocked), 0), coalesce(sum(failures), 0),
+                    coalesce(sum(time_saved_ms), 0)
+             FROM statistics",
+            [],
+            |row| {
+                Ok(Statistics {
+                    ads_detected: unsigned(row.get(0)?),
+                    ads_neutralized: unsigned(row.get(1)?),
+                    trackers_blocked: unsigned(row.get(2)?),
+                    failures: unsigned(row.get(3)?),
+                    time_saved: Duration::from_millis(unsigned(row.get(4)?)),
+                })
+            },
+        )?)
+    }
+
+    // ---- Sécurité --------------------------------------------------------
+
+    /// Ajoute un événement au journal de sécurité.
+    pub fn log_security_event(&self, kind: &str, detail: &str, now: UnixSeconds) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO security_events (at, kind, detail) VALUES (?1, ?2, ?3)",
+            params![now, kind, detail],
+        )?;
+        Ok(())
+    }
+
+    /// Les `limit` derniers événements de sécurité : (date, nature, détail).
+    pub fn security_events(&self, limit: u32) -> Result<Vec<(UnixSeconds, String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT at, kind, detail FROM security_events ORDER BY at DESC, id DESC LIMIT ?1")?;
+        let events = stmt
+            .query_map([limit], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(events)
+    }
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(StoreError::NewerSchema { found: version });
+    }
+    let tx = conn.transaction()?;
+    for (index, sql) in MIGRATIONS
+        .iter()
+        .enumerate()
+        .skip(usize::try_from(version).unwrap_or(0))
+    {
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", signed(index as u64 + 1))?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn add_statistics(tx: &Transaction<'_>, day: i64, s: Statistics) -> Result<()> {
+    tx.execute(
+        "INSERT INTO statistics (day, ads_detected, ads_neutralized, trackers_blocked, failures, time_saved_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (day) DO UPDATE SET
+           ads_detected = ads_detected + excluded.ads_detected,
+           ads_neutralized = ads_neutralized + excluded.ads_neutralized,
+           trackers_blocked = trackers_blocked + excluded.trackers_blocked,
+           failures = failures + excluded.failures,
+           time_saved_ms = time_saved_ms + excluded.time_saved_ms",
+        params![
+            day,
+            signed(s.ads_detected),
+            signed(s.ads_neutralized),
+            signed(s.trackers_blocked),
+            signed(s.failures),
+            millis(s.time_saved),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Les compteurs sont stockés en `INTEGER` signé (64 bits).
+fn signed(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn unsigned(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
+}
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn found(changed: usize, what: impl FnOnce() -> String) -> Result<()> {
+    if changed == 0 {
+        Err(StoreError::NotFound(what()))
+    } else {
+        Ok(())
+    }
+}
+
+const DEVICE_COLUMNS: &str =
+    "SELECT id, name, kind, mode, engine_version, profile, excluded, created_at, last_sync_at
+                              FROM devices";
+
+fn device_from_row(row: &Row<'_>) -> rusqlite::Result<Device> {
+    Ok(Device {
+        id: parse_column(row, 0)?,
+        name: row.get(1)?,
+        kind: parse_column(row, 2)?,
+        mode: parse_column::<Mode>(row, 3)?,
+        engine_version: row.get(4)?,
+        profile: row.get(5)?,
+        excluded: row.get(6)?,
+        created_at: row.get(7)?,
+        last_sync_at: row.get(8)?,
+    })
+}
+
+fn detection_from_row(row: &Row<'_>) -> rusqlite::Result<DetectionRecord> {
+    let confidence: u8 = row.get(3)?;
+    let device: Option<String> = row.get(6)?;
+    let measured_ms: Option<i64> = row.get(10)?;
+    Ok(DetectionRecord {
+        at: row.get(1)?,
+        kind: parse_column(row, 2)?,
+        confidence: Confidence::new(confidence).ok_or_else(|| corrupt(3, "confiance hors bornes"))?,
+        source: parse_column(row, 4)?,
+        platform: row.get(5)?,
+        device: device
+            .map(|d| d.parse::<DeviceId>())
+            .transpose()
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(6, Type::Text, Box::new(e)))?,
+        decision: Decision {
+            action: parse_column(row, 7)?,
+            reason: parse_column::<Reason>(row, 8)?,
+        },
+        outcome: Outcome::from_parts(
+            parse_column(row, 9)?,
+            measured_ms.map(|ms| Duration::from_millis(unsigned(ms))),
+        ),
+        blocked_host: row.get(11)?,
+    })
+}
+
+fn parse_column<T>(row: &Row<'_>, index: usize) -> rusqlite::Result<T>
+where
+    T: FromStr,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    let text: String = row.get(index)?;
+    text.parse()
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(e)))
+}
+
+fn corrupt(index: usize, message: &'static str) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(index, Type::Integer, message.into())
+}
