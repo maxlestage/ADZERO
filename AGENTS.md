@@ -18,6 +18,8 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-rules` | `Domain`, `parse_list`, `RuleSet` |
 | `crates/adzero-compatibility` | `Matrix` ; référentiel dans `data/compatibility.toml` |
 | `crates/adzero-storage` | `Store` (SQLite) ; schéma dans `migrations/` |
+| `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage ; aucune entrée/sortie |
+| `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement) ; tests avec vraies sockets |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
 | `documentation/` | décisions verrouillées, feuille de route |
 
@@ -37,4 +39,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 - **Slugs stables.** Les slugs de `slug_enum!` sont stockés et échangés : en
   ajouter, ne jamais en renommer.
 - **Textes en français** pour l'utilisateur ; identifiants de code en anglais.
+- **Fail-open dans le réseau.** Ce qui n'est pas compris est transmis ; le
+  chemin d'une réponse DNS n'attend jamais la base ni un verrou contesté.
+  `tests/budget.rs` garde le budget de latence.
 - Pas de `unsafe` (interdit par les lints du workspace).

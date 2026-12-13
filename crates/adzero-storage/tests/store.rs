@@ -289,3 +289,67 @@ fn appareil_supprime_detections_conservees() {
     assert_eq!(record.device, None);
     assert_eq!(record.kind, DetectionKind::PreRoll);
 }
+
+#[test]
+fn adresses_des_appareils() {
+    let store = Store::open_in_memory().unwrap();
+    let tv = store.add_device("Salon", DeviceKind::Tizen, NOW).unwrap();
+    let phone = store.add_device("Téléphone", DeviceKind::Iphone, NOW).unwrap();
+    let ip: std::net::IpAddr = "192.168.1.20".parse().unwrap();
+    store.set_device_address(tv.id, Some(ip)).unwrap();
+    assert_eq!(store.device(tv.id).unwrap().unwrap().address, Some(ip));
+    // Une adresse IPv4 écrite en IPv6 (::ffff:a.b.c.d) est la même adresse.
+    let mapped: std::net::IpAddr = "::ffff:192.168.1.20".parse().unwrap();
+    assert!(
+        matches!(store.set_device_address(phone.id, Some(mapped)), Err(StoreError::AddressTaken(name)) if name == "Salon")
+    );
+    store.set_device_address(tv.id, None).unwrap();
+    store.set_device_address(phone.id, Some(mapped)).unwrap();
+    assert_eq!(store.device(phone.id).unwrap().unwrap().address, Some(ip));
+}
+
+#[test]
+fn enregistrement_par_lots_tout_ou_rien() {
+    let mut store = Store::open_in_memory().unwrap();
+    let d = detection(DetectionKind::AdRequest, request("ads.example.com"));
+    let blocked = Decision {
+        action: Action::BlockRequest,
+        reason: adzero_core::Reason::Blocked,
+    };
+    let reported = Decision {
+        action: Action::Report,
+        reason: adzero_core::Reason::NotSupported,
+    };
+    let good = DetectionRecord::new(&d, blocked, Outcome::Neutralized { measured: None }, NOW);
+    let bad = DetectionRecord::new(&d, reported, Outcome::Neutralized { measured: None }, NOW);
+    assert!(store.record_many(&[good.clone(), bad]).is_err());
+    assert_eq!(store.statistics().unwrap().ads_detected, 0);
+    assert_eq!(store.record_many(&[good.clone(), good]).unwrap().len(), 2);
+    assert_eq!(store.statistics().unwrap().ads_neutralized, 2);
+}
+
+#[test]
+fn migration_depuis_le_schema_1() {
+    let dir = std::env::temp_dir().join(format!("adzero-test-v1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("v1.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let conn = rusqlite_open(&path);
+        conn.execute_batch(include_str!("../migrations/0001_initial.sql"))
+            .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO devices (id, name, kind, mode, created_at) VALUES (?1, 'Salon', 'apple-tv', 'local', 1)",
+            ["00112233445566778899aabbccddeeff"],
+        )
+        .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
+    let devices = store.devices().unwrap();
+    assert_eq!(devices[0].name, "Salon");
+    assert_eq!(devices[0].address, None);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

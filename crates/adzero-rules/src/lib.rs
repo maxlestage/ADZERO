@@ -24,7 +24,7 @@
 //! rules.add_list(&list);
 //!
 //! let host = Domain::parse("eu.ads.example.com").unwrap();
-//! assert!(matches!(rules.check(&host), Verdict::Block { rule: "ads.example.com" }));
+//! assert!(matches!(rules.check(&host), Verdict::Block { rule: "ads.example.com", .. }));
 //! let host = Domain::parse("ok.ads.example.com").unwrap();
 //! assert!(matches!(rules.check(&host), Verdict::Allow { .. }));
 //! ```
@@ -35,4 +35,4 @@ mod set;
 
 pub use domain::{Domain, DomainError};
 pub use parse::{ParsedList, Rule, RuleKind, SkipReason, Skipped, parse_list};
-pub use set::{AllowOrigin, DomainSet, RuleSet, Verdict};
+pub use set::{AllowOrigin, DomainSet, ListCategory, RuleSet, Verdict};

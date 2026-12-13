@@ -1,6 +1,6 @@
 //! Recherche d'un nom d'hôte dans les règles.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::domain::Domain;
 use crate::parse::{ParsedList, RuleKind};
@@ -58,6 +58,15 @@ pub enum AllowOrigin {
     List,
 }
 
+/// La catégorie d'une liste de blocage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ListCategory {
+    /// Domaines publicitaires.
+    Ads,
+    /// Traqueurs.
+    Trackers,
+}
+
 /// Le verdict pour un nom d'hôte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict<'a> {
@@ -65,6 +74,8 @@ pub enum Verdict<'a> {
     Block {
         /// L'entrée de liste.
         rule: &'a str,
+        /// La catégorie de la liste.
+        category: ListCategory,
     },
     /// Autoriser explicitement : une exception couvre le nom.
     Allow {
@@ -88,7 +99,7 @@ impl Verdict<'_> {
 /// l'utilisateur.
 #[derive(Debug, Clone, Default)]
 pub struct RuleSet {
-    block: DomainSet,
+    block: HashMap<Box<str>, ListCategory>,
     allow_list: DomainSet,
     allow_user: DomainSet,
 }
@@ -99,13 +110,25 @@ impl RuleSet {
         RuleSet::default()
     }
 
-    /// Ajoute les règles d'une liste lue par [`parse_list`](crate::parse_list).
+    /// Ajoute les règles d'une liste publicitaire lue par
+    /// [`parse_list`](crate::parse_list).
     pub fn add_list(&mut self, list: &ParsedList) {
+        self.add_list_as(list, ListCategory::Ads);
+    }
+
+    /// Ajoute les règles d'une liste de la catégorie `category`. Un domaine
+    /// présent dans les deux catégories est classé publicitaire.
+    pub fn add_list_as(&mut self, list: &ParsedList, category: ListCategory) {
         for rule in &list.rules {
             match rule.kind {
-                RuleKind::Block => self.block.insert(&rule.domain),
-                RuleKind::Allow => self.allow_list.insert(&rule.domain),
-            };
+                RuleKind::Block => {
+                    let entry = self.block.entry(rule.domain.as_str().into()).or_insert(category);
+                    *entry = (*entry).min(category);
+                }
+                RuleKind::Allow => {
+                    self.allow_list.insert(&rule.domain);
+                }
+            }
         }
     }
 
@@ -139,10 +162,12 @@ impl RuleSet {
                 origin: AllowOrigin::List,
             };
         }
-        match self.block.find(host) {
-            Some(rule) => Verdict::Block { rule },
-            None => Verdict::NoMatch,
-        }
+        host.suffixes()
+            .find_map(|suffix| self.block.get_key_value(suffix))
+            .map_or(Verdict::NoMatch, |(rule, category)| Verdict::Block {
+                rule,
+                category: *category,
+            })
     }
 }
 
@@ -167,13 +192,15 @@ mod tests {
         assert_eq!(
             set.check(&d("ads.example.com")),
             Verdict::Block {
-                rule: "ads.example.com"
+                rule: "ads.example.com",
+                category: ListCategory::Ads,
             }
         );
         assert_eq!(
             set.check(&d("eu.cdn.ads.example.com")),
             Verdict::Block {
-                rule: "ads.example.com"
+                rule: "ads.example.com",
+                category: ListCategory::Ads,
             }
         );
         assert_eq!(set.check(&d("example.com")), Verdict::NoMatch);
@@ -187,7 +214,8 @@ mod tests {
         assert_eq!(
             set.check(&d("x.ads.example.com")),
             Verdict::Block {
-                rule: "ads.example.com"
+                rule: "ads.example.com",
+                category: ListCategory::Ads,
             }
         );
     }
@@ -211,6 +239,31 @@ mod tests {
                 origin: AllowOrigin::User
             }
         );
+    }
+
+    #[test]
+    fn categories() {
+        let mut set = RuleSet::new();
+        set.add_list_as(
+            &parse_list("t.example.net\nboth.example.org"),
+            ListCategory::Trackers,
+        );
+        set.add_list_as(&parse_list("both.example.org"), ListCategory::Ads);
+        assert_eq!(
+            set.check(&d("x.t.example.net")),
+            Verdict::Block {
+                rule: "t.example.net",
+                category: ListCategory::Trackers
+            }
+        );
+        assert_eq!(
+            set.check(&d("both.example.org")),
+            Verdict::Block {
+                rule: "both.example.org",
+                category: ListCategory::Ads
+            }
+        );
+        assert_eq!(set.blocked_count(), 2);
     }
 
     #[test]

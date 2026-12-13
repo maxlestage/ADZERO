@@ -190,6 +190,9 @@ pub struct Device {
     pub created_at: UnixSeconds,
     /// Date de la dernière synchronisation, s'il y en a eu une.
     pub last_sync_at: Option<UnixSeconds>,
+    /// Adresse IP sur le réseau domestique, pour que la passerelle reconnaisse
+    /// l'appareil.
+    pub address: Option<std::net::IpAddr>,
 }
 
 #[cfg(test)]

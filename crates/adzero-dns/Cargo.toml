@@ -1,0 +1,15 @@
+[package]
+name = "adzero-dns"
+description = "ADZERO DNS : lecture des requêtes DNS et réponses de blocage, sans entrée/sortie."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+adzero-rules.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

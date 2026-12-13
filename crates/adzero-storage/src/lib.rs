@@ -7,6 +7,7 @@
 //! nature, sa confiance, sa source, la plateforme, l'appareil, la décision et
 //! le résultat, jamais le programme regardé.
 
+use std::net::IpAddr;
 use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
@@ -24,9 +25,12 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use thiserror::Error;
 
 /// La version du schéma que cette version d'ADZERO sait lire.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_initial.sql"),
+    include_str!("../migrations/0002_device_address.sql"),
+];
 
 const PAUSED_UNTIL: &str = "protection.paused_until";
 
@@ -50,6 +54,9 @@ pub enum StoreError {
     /// Nom d'appareil invalide.
     #[error(transparent)]
     InvalidName(#[from] InvalidName),
+    /// L'adresse appartient déjà à un autre appareil.
+    #[error("cette adresse appartient déjà à l'appareil « {0} »")]
+    AddressTaken(String),
     /// Un enregistrement incohérent, refusé.
     #[error("enregistrement incohérent : {0}")]
     Inconsistent(&'static str),
@@ -155,6 +162,7 @@ impl Store {
             excluded: false,
             created_at: now,
             last_sync_at: None,
+            address: None,
         };
         self.conn.execute(
             "INSERT INTO devices (id, name, kind, mode, profile, excluded, created_at)
@@ -212,6 +220,27 @@ impl Store {
             params![id.to_string(), version, now],
         )?;
         found(changed, || format!("appareil {id}"))
+    }
+
+    /// Donne à l'appareil `id` son adresse IP sur le réseau domestique, ou la
+    /// retire. Une adresse ne peut appartenir qu'à un appareil.
+    pub fn set_device_address(&self, id: DeviceId, address: Option<IpAddr>) -> Result<()> {
+        let address = address.map(|a| a.to_canonical().to_string());
+        let taken: Option<String> = match &address {
+            Some(a) => self
+                .conn
+                .query_row(
+                    "SELECT name FROM devices WHERE address = ?1 AND id <> ?2",
+                    params![a, id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        if let Some(name) = taken {
+            return Err(StoreError::AddressTaken(name));
+        }
+        self.update_device(id, "UPDATE devices SET address = ?2 WHERE id = ?1", &address)
     }
 
     /// Supprime l'appareil `id` ; ses détections passées restent, sans appareil.
@@ -408,41 +437,57 @@ impl Store {
     /// Un résultat « neutralisé » est refusé si l'action ne neutralise rien :
     /// le temps économisé ne peut venir que d'une neutralisation réelle.
     pub fn record(&mut self, record: &DetectionRecord) -> Result<i64> {
-        if record.outcome.kind() == OutcomeKind::Neutralized && !record.decision.action.neutralizes() {
+        let ids = self.record_many(std::slice::from_ref(record))?;
+        ids.first()
+            .copied()
+            .ok_or(StoreError::Inconsistent("aucun enregistrement"))
+    }
+
+    /// Enregistre plusieurs détections en une seule transaction : toutes ou
+    /// aucune. Renvoie leurs identifiants.
+    pub fn record_many(&mut self, records: &[DetectionRecord]) -> Result<Vec<i64>> {
+        if records
+            .iter()
+            .any(|r| r.outcome.kind() == OutcomeKind::Neutralized && !r.decision.action.neutralizes())
+        {
             return Err(StoreError::Inconsistent(
                 "résultat « neutralisé » pour une action qui ne neutralise rien",
             ));
         }
-        let measured_ms = record.outcome.measured().map(millis);
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO detections
-               (at, kind, confidence, source, platform, device_id, action, reason, outcome, measured_ms, blocked_host)
-             VALUES (?1, ?2, ?3, ?4, ?5,
-                     (SELECT id FROM devices WHERE id = ?6),
-                     ?7, ?8, ?9, ?10, ?11)",
-            params![
-                record.at,
-                record.kind.as_str(),
-                record.confidence.percent(),
-                record.source.as_str(),
-                record.platform,
-                record.device.map(|d| d.to_string()),
-                record.decision.action.as_str(),
-                record.decision.reason.as_str(),
-                record.outcome.kind().as_str(),
-                measured_ms,
-                record.blocked_host,
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        add_statistics(
-            &tx,
-            day_of(record.at),
-            Statistics::of(record.kind, record.outcome),
-        )?;
+        let mut ids = Vec::with_capacity(records.len());
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT INTO detections
+                   (at, kind, confidence, source, platform, device_id, action, reason, outcome, measured_ms, blocked_host)
+                 VALUES (?1, ?2, ?3, ?4, ?5,
+                         (SELECT id FROM devices WHERE id = ?6),
+                         ?7, ?8, ?9, ?10, ?11)",
+            )?;
+            for record in records {
+                insert.execute(params![
+                    record.at,
+                    record.kind.as_str(),
+                    record.confidence.percent(),
+                    record.source.as_str(),
+                    record.platform,
+                    record.device.map(|d| d.to_string()),
+                    record.decision.action.as_str(),
+                    record.decision.reason.as_str(),
+                    record.outcome.kind().as_str(),
+                    record.outcome.measured().map(millis),
+                    record.blocked_host,
+                ])?;
+                ids.push(tx.last_insert_rowid());
+                add_statistics(
+                    &tx,
+                    day_of(record.at),
+                    Statistics::of(record.kind, record.outcome),
+                )?;
+            }
+        }
         tx.commit()?;
-        Ok(id)
+        Ok(ids)
     }
 
     /// Les `limit` détections les plus récentes, avec leur identifiant.
@@ -596,7 +641,7 @@ fn found(changed: usize, what: impl FnOnce() -> String) -> Result<()> {
 }
 
 const DEVICE_COLUMNS: &str =
-    "SELECT id, name, kind, mode, engine_version, profile, excluded, created_at, last_sync_at
+    "SELECT id, name, kind, mode, engine_version, profile, excluded, created_at, last_sync_at, address
                               FROM devices";
 
 fn device_from_row(row: &Row<'_>) -> rusqlite::Result<Device> {
@@ -610,6 +655,11 @@ fn device_from_row(row: &Row<'_>) -> rusqlite::Result<Device> {
         excluded: row.get(6)?,
         created_at: row.get(7)?,
         last_sync_at: row.get(8)?,
+        address: row
+            .get::<_, Option<String>>(9)?
+            .map(|a| a.parse::<IpAddr>())
+            .transpose()
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(9, Type::Text, Box::new(e)))?,
     })
 }
 

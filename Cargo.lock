@@ -4,10 +4,12 @@ version = 4
 
 [[package]]
 name = "adzero-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adzero-compatibility",
  "adzero-core",
+ "adzero-dns",
+ "adzero-network",
  "adzero-rules",
  "adzero-storage",
  "clap",
@@ -15,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-compatibility"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adzero-core",
  "serde",
@@ -25,22 +27,41 @@ dependencies = [
 
 [[package]]
 name = "adzero-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom",
  "thiserror",
 ]
 
 [[package]]
+name = "adzero-dns"
+version = "0.2.0"
+dependencies = [
+ "adzero-rules",
+ "thiserror",
+]
+
+[[package]]
+name = "adzero-network"
+version = "0.2.0"
+dependencies = [
+ "adzero-core",
+ "adzero-dns",
+ "adzero-rules",
+ "adzero-storage",
+ "thiserror",
+]
+
+[[package]]
 name = "adzero-rules"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "adzero-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "adzero-core",
  "adzero-rules",

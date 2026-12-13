@@ -79,6 +79,9 @@ par des tests de non-régression :
 7. **Le temps économisé n'est compté que s'il est mesuré** sur une publicité
    effectivement neutralisée ; la base refuse un résultat « neutralisé » pour
    une action qui ne neutralise rien.
-8. **Aucune donnée de visionnage n'est stockée.** Une détection ne porte ni
+8. **Fail-open.** Une requête DNS incomprise est transmise telle quelle ;
+   une liste illisible laisse les règles précédentes en service ;
+   l'enregistrement d'une détection ne retarde jamais une réponse.
+9. **Aucune donnée de visionnage n'est stockée.** Une détection ne porte ni
    titre ni contenu ; un nom d'hôte n'est gardé que pour une requête
    publicitaire effectivement bloquée, afin de pouvoir corriger un faux positif.

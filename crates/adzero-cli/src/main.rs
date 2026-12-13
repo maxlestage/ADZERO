@@ -5,13 +5,17 @@
 //! moteur de bout en bout.
 
 use std::error::Error;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::sync_channel;
 
 use adzero_compatibility::Matrix;
 use adzero_core::time::{format_duration, now};
 use adzero_core::{Device, DeviceId, DeviceKind};
-use adzero_rules::{AllowOrigin, Domain, RuleSet, Verdict, parse_list};
+use adzero_network::{Config, FilterHandle, ListFile, Maintenance, Server};
+use adzero_rules::{AllowOrigin, Domain, ListCategory, RuleSet, Verdict, parse_list};
 use adzero_storage::Store;
 use clap::{Parser, Subcommand};
 
@@ -72,6 +76,24 @@ enum Command {
     },
     /// Reprend la protection.
     Resume,
+    /// Démarre le serveur DNS filtrant de la passerelle (jusqu'à l'arrêt du processus).
+    Serve {
+        /// Adresse d'écoute, UDP et TCP.
+        #[arg(long, default_value = "0.0.0.0:53")]
+        listen: SocketAddr,
+        /// Résolveur amont, par exemple le routeur : 192.168.1.1 (port 53 par défaut).
+        #[arg(long, value_parser = parse_dns_server)]
+        upstream: SocketAddr,
+        /// Liste de domaines publicitaires (hosts, domaines ou Adblock) ; répétable.
+        #[arg(long = "ads", value_name = "FICHIER")]
+        ads: Vec<PathBuf>,
+        /// Liste de traqueurs ; répétable.
+        #[arg(long = "trackers", value_name = "FICHIER")]
+        trackers: Vec<PathBuf>,
+        /// Durée de conservation de l'historique détaillé, en jours.
+        #[arg(long, default_value_t = adzero_network::DEFAULT_RETENTION_DAYS)]
+        retention_days: u32,
+    },
     /// Signale qu'une détection de l'historique était une erreur : le domaine
     /// bloqué passe sur la liste blanche.
     FalsePositive {
@@ -89,6 +111,20 @@ enum DeviceCommand {
         /// Type : apple-tv, android-tv, google-tv, iphone, ipad, tizen, webos, gateway, other.
         #[arg(long)]
         kind: DeviceKind,
+        /// Adresse IP sur le réseau domestique, pour que la passerelle le reconnaisse.
+        #[arg(long)]
+        address: Option<IpAddr>,
+    },
+    /// Donne à un appareil son adresse IP sur le réseau domestique.
+    Address {
+        /// Nom ou début de l'identifiant.
+        device: String,
+        /// Adresse IP (de préférence réservée dans le routeur).
+        #[arg(required_unless_present = "clear")]
+        address: Option<IpAddr>,
+        /// Retire l'adresse.
+        #[arg(long, conflicts_with = "address")]
+        clear: bool,
     },
     /// Liste les appareils.
     List,
@@ -206,6 +242,13 @@ fn run(cli: Cli) -> CliResult {
             store.resume()?;
             println!("Protection active.");
         }
+        Command::Serve {
+            listen,
+            upstream,
+            ads,
+            trackers,
+            retention_days,
+        } => serve(store, listen, upstream, ads, trackers, retention_days)?,
         Command::FalsePositive { id } => match store.report_false_positive(id, now)? {
             Some(domain) => println!("{domain} est sur la liste blanche : il ne sera plus bloqué."),
             None => println!("La détection {id} n'avait rien bloqué : rien à restaurer."),
@@ -298,8 +341,14 @@ fn find_device(store: &Store, query: &str) -> Result<Device, Box<dyn Error>> {
 
 fn device(store: &Store, command: DeviceCommand, now: i64) -> CliResult {
     match command {
-        DeviceCommand::Add { name, kind } => {
+        DeviceCommand::Add { name, kind, address } => {
             let device = store.add_device(&name, kind, now)?;
+            if let Some(address) = address
+                && let Err(e) = store.set_device_address(device.id, Some(address))
+            {
+                store.remove_device(device.id)?;
+                return Err(e.into());
+            }
             println!(
                 "Appareil « {} » enregistré ({}, mode {}) : {}",
                 device.name,
@@ -315,13 +364,27 @@ fn device(store: &Store, command: DeviceCommand, now: i64) -> CliResult {
             }
             for d in devices {
                 println!(
-                    "{}  {:<20} {:<18} {:<8} {}",
+                    "{}  {:<20} {:<18} {:<8} {:<16} {}",
                     short(d.id),
                     d.name,
                     d.kind.label(),
                     d.mode,
+                    d.address.map(|a| a.to_string()).unwrap_or_else(|| "—".to_owned()),
                     if d.excluded { "exclu" } else { "protégé" }
                 );
+            }
+        }
+        DeviceCommand::Address {
+            device,
+            address,
+            clear,
+        } => {
+            let d = find_device(store, &device)?;
+            let address = if clear { None } else { address };
+            store.set_device_address(d.id, address)?;
+            match address {
+                Some(a) => println!("« {} » est reconnu à l'adresse {a}.", d.name),
+                None => println!("« {} » n'a plus d'adresse.", d.name),
             }
         }
         DeviceCommand::Rename { device, name } => {
@@ -443,7 +506,13 @@ fn rules(store: &Store, command: RulesCommand) -> CliResult {
                 set.allow_user(&domain);
             }
             match set.check(&host) {
-                Verdict::Block { rule } => println!("{host} : bloqué (règle {rule})"),
+                Verdict::Block { rule, category } => {
+                    let category = match category {
+                        ListCategory::Ads => "publicité",
+                        ListCategory::Trackers => "traqueur",
+                    };
+                    println!("{host} : bloqué, {category} (règle {rule})");
+                }
                 Verdict::Allow {
                     rule,
                     origin: AllowOrigin::User,
@@ -540,5 +609,71 @@ fn stats(store: &Store) -> CliResult {
     println!("Temps économisé mesuré    {}", format_duration(s.time_saved));
     println!();
     println!("Le temps économisé ne compte que les publicités neutralisées dont la durée a été mesurée.");
+    Ok(())
+}
+
+fn parse_dns_server(text: &str) -> Result<SocketAddr, String> {
+    text.parse::<SocketAddr>()
+        .or_else(|_| text.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, 53)))
+        .map_err(|_| format!("« {text} » n'est pas une adresse (exemples : 192.168.1.1, 9.9.9.9:53)"))
+}
+
+fn serve(
+    store: Store,
+    listen: SocketAddr,
+    upstream: SocketAddr,
+    ads: Vec<PathBuf>,
+    trackers: Vec<PathBuf>,
+    retention_days: u32,
+) -> CliResult {
+    if ads.is_empty() && trackers.is_empty() {
+        return Err("aucune liste de filtrage : indiquer --ads FICHIER ou --trackers FICHIER".into());
+    }
+    if upstream == listen || (upstream.ip().is_loopback() && upstream.port() == listen.port()) {
+        return Err("le résolveur amont ne peut pas être ADZERO lui-même".into());
+    }
+    let lists = ads
+        .into_iter()
+        .map(|path| ListFile {
+            path,
+            category: ListCategory::Ads,
+        })
+        .chain(trackers.into_iter().map(|path| ListFile {
+            path,
+            category: ListCategory::Trackers,
+        }))
+        .collect();
+    let filter = FilterHandle::default();
+    let (records, received) = sync_channel(10_000);
+    let mut maintenance = Maintenance::new(store, lists, filter.clone(), received)?;
+    maintenance.retention_days = retention_days;
+    for list in maintenance.lists() {
+        let category = match list.category {
+            ListCategory::Ads => "publicités",
+            ListCategory::Trackers => "traqueurs",
+        };
+        println!(
+            "{} ({category}) : {} règles, {} lignes écartées",
+            list.path.display(),
+            list.rules,
+            list.skipped
+        );
+    }
+    let server = Server::start(Config::new(listen, upstream), filter, records).map_err(|e| {
+        let hint = if listen.port() < 1024 {
+            " (le port 53 demande les droits d'administration ou la capacité CAP_NET_BIND_SERVICE)"
+        } else {
+            ""
+        };
+        format!("écoute sur {listen} impossible : {e}{hint}")
+    })?;
+    println!(
+        "ADZERO filtre le DNS sur {} (UDP et TCP), résolveur amont {upstream}.",
+        server.udp_addr()
+    );
+    println!("Les listes, la liste blanche, les appareils et la pause sont relus toutes les 5 s.");
+    let stop = AtomicBool::new(false);
+    maintenance.run(&stop);
+    server.stop();
     Ok(())
 }

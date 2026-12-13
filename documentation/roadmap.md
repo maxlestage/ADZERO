@@ -5,9 +5,9 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 
 | Phase | Contenu | État |
 |---|---|---|
-| 1. ADZERO CORE | Architecture Rust, types, décision, configuration, stockage | **Fondation livrée (0.1.0)** |
-| 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | Règles livrées ; DNS à faire |
-| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | CLI d'administration livrée |
+| 1. ADZERO CORE | Architecture Rust, types, décision, configuration, stockage | **Livrée (0.1.0)** |
+| 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | **Livrée (0.2.0)**, sauf la mise à jour automatique des listes |
+| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | `adzero serve` et CLI livrés ; service système à faire |
 | 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | À faire |
 | 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | À faire |
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
@@ -16,34 +16,46 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | 9. ADZERO SECURITY | Audit, mises à jour signées, charge, stabilité 72 h | À faire |
 | 10. ADZERO RELEASE | Documentation, publication, abonnements, assistance | À faire |
 
-## Livré en 0.1.0
+## Livré
 
-| Crate | Rôle |
-|---|---|
-| `adzero-core` | Types communs (appareils, détections, confiance), politique de décision, statistiques |
-| `adzero-rules` | Listes de filtrage (hosts, domaines, Adblock sûr), listes blanches, recherche par suffixe |
-| `adzero-compatibility` | Centre de compatibilité : catalogue, fiches, capacités vérifiées |
-| `adzero-storage` | SQLite : les 10 tables du §15, migrations, statistiques agrégées |
-| `adzero-cli` | Commande `adzero` : appareils, listes blanches, compatibilité, pause, historique |
+| Crate | Depuis | Rôle |
+|---|---|---|
+| `adzero-core` | 0.1.0 | Types communs (appareils, détections, confiance), politique de décision, statistiques |
+| `adzero-rules` | 0.1.0 | Listes de filtrage (hosts, domaines, Adblock sûr), catégories, listes blanches |
+| `adzero-compatibility` | 0.1.0 | Centre de compatibilité : catalogue, fiches, capacités vérifiées |
+| `adzero-storage` | 0.1.0 | SQLite : les 10 tables du §15, migrations, statistiques agrégées |
+| `adzero-cli` | 0.1.0 | Commande `adzero` |
+| `adzero-dns` | 0.2.0 | Lecture des requêtes DNS, réponses de blocage, SERVFAIL |
+| `adzero-network` | 0.2.0 | Serveur DNS UDP/TCP, filtre, maintenance (lots, rechargement, purge) |
 
-## Prochaines étapes (phase 2)
+## Mesures (objectifs du §11)
 
-1. **`adzero-dns`** : lecture et écriture des messages DNS, réponse `0.0.0.0` /
-   `::` pour un domaine bloqué, transmission en amont sinon.
-   **Fail-open** : si le moteur échoue, la requête est transmise telle quelle
-   (« une panne d'ADZERO ne coupe pas Internet »).
-2. **`adzero-network`** : serveur DNS local (UDP/TCP) sur la passerelle,
-   règles par appareil (adresse IP → appareil enregistré), journal des
-   blocages dans `detections`.
-3. **Mise à jour des listes** : téléchargement, vérification d'empreinte,
-   retour à la liste précédente si la nouvelle est rejetée.
-4. **Mesures** : bancs d'essai `criterion` pour vérifier le budget de 10 ms par
-   décision et l'objectif mémoire de 50 Mo au repos.
+Avec 200 000 domaines bloqués, sur la machine de développement (Linux x86-64) :
+
+| Objectif | Cible | Mesuré | Comment |
+|---|---|---|---|
+| Latence d'une décision réseau | 10 ms | 0,5 µs en moyenne, 36 µs au pire | `cargo test --release -p adzero-network --test budget -- --nocapture` |
+| Mémoire du moteur réseau au repos | 50 Mo | 33 Mo (pic de 45 Mo au chargement) | `VmRSS` de `adzero serve` |
+| CPU au repos | 1 % | 0,4 % | `/proc/<pid>/stat` sur 5 s |
+
+À refaire sur la passerelle de référence (mini-PC ou Raspberry Pi) quand elle
+sera choisie.
+
+## Prochaines étapes
+
+1. **Mise à jour des listes** (fin de phase 2) : téléchargement depuis des
+   sources choisies, empreinte vérifiée, conservation de la version
+   précédente et retour arrière automatique si la nouvelle est rejetée.
+2. **Service système** (phase 3) : unité systemd, droits minimaux
+   (`CAP_NET_BIND_SERVICE` sans root), arrêt propre sur signal.
+3. **API locale** (phase 3) : HTTP/REST pour le Control Center et les
+   applications.
+4. **`adzero-ffi`** (phases 4-5) : liaison du moteur pour Kotlin et Swift
+   (UniFFI), puis `VpnService` et Network Extension.
 
 ## Crates prévues ensuite
 
-`adzero-dns`, `adzero-network` (phase 2) ; `adzero-devices`, `adzero-api`
-(phase 3) ; `adzero-ffi` pour Swift/Kotlin via UniFFI (phases 4-5) ;
-`adzero-detector`, `adzero-classifier`, `adzero-vision`, `adzero-audio`
-(phases 6-7) ; `adzero-sync`, `adzero-telemetry` (phase 8) ;
-`adzero-security`, `adzero-update` (phase 9).
+`adzero-update` (fin de phase 2) ; `adzero-api`, `adzero-devices` (phase 3) ;
+`adzero-ffi` (phases 4-5) ; `adzero-detector`, `adzero-classifier`,
+`adzero-vision`, `adzero-audio` (phases 6-7) ; `adzero-sync`,
+`adzero-telemetry` (phase 8) ; `adzero-security` (phase 9).

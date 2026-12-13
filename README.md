@@ -5,11 +5,10 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phase 1, version 0.1.0.** Le cœur du moteur, les règles de
-> filtrage, le centre de compatibilité, le stockage local et la commande
-> `adzero` sont en place. Le filtrage DNS en service, les applications et la
-> détection audiovisuelle viendront dans les phases suivantes
-> ([feuille de route](documentation/roadmap.md)).
+> **État : phase 2, version 0.2.0.** Le moteur, les règles, le centre de
+> compatibilité, le stockage local et la passerelle DNS (`adzero serve`)
+> fonctionnent. Les applications mobiles et TV et la détection audiovisuelle
+> viendront dans les phases suivantes ([feuille de route](documentation/roadmap.md)).
 
 ## Ce qu'ADZERO promet, et ce qu'il ne promet pas
 
@@ -45,6 +44,8 @@ Apple TV · Android TV · iPhone · iPad · Smart TV (via la passerelle)
 | [`adzero-rules`](crates/adzero-rules) | Listes de filtrage, listes blanches, recherche de domaines |
 | [`adzero-compatibility`](crates/adzero-compatibility) | Centre de compatibilité |
 | [`adzero-storage`](crates/adzero-storage) | Base locale SQLite |
+| [`adzero-dns`](crates/adzero-dns) | Requêtes DNS et réponses de blocage |
+| [`adzero-network`](crates/adzero-network) | Serveur DNS filtrant de la passerelle |
 | [`adzero-cli`](crates/adzero-cli) | Commande `adzero` |
 
 Décisions verrouillées : [documentation/decisions.md](documentation/decisions.md).
@@ -75,6 +76,25 @@ adzero pause 30                                 # désactivation temporaire
 adzero history                                  # détections
 adzero false-positive 42                        # corriger un blocage injustifié
 ```
+
+## La passerelle DNS
+
+```sh
+adzero serve --upstream 192.168.1.1 --ads publicites.txt --trackers traqueurs.txt
+```
+
+- Écoute sur le port 53 (UDP et TCP) de toutes les interfaces ; `--listen`
+  pour changer. Le port 53 demande les droits d'administration, ou
+  `sudo setcap cap_net_bind_service=+ep $(which adzero)`.
+- `--upstream` est le résolveur qui répond à tout ce qui n'est pas bloqué :
+  le routeur, ou un résolveur de votre choix. ADZERO n'en impose aucun.
+- Dans le routeur, indiquer l'adresse de la passerelle comme **DNS
+  principal** et garder le routeur comme **DNS secondaire** : si la
+  passerelle s'arrête, Internet continue de fonctionner, sans filtrage.
+- Pour reconnaître un appareil (exclusion, historique) : réserver son
+  adresse dans le routeur, puis `adzero device address Salon 192.168.1.20`.
+- Les listes, la liste blanche, les appareils et la pause sont relus toutes
+  les 5 secondes : pas besoin de redémarrer.
 
 La base est dans `~/.local/share/adzero/adzero.db` (ou `$ADZERO_DB`, ou
 `--db FICHIER`).
