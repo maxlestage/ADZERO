@@ -208,6 +208,7 @@ fn serve_bloque_et_historise() {
 #[test]
 fn serve_refuse_une_configuration_absurde() {
     let db = Db::new("serve-err");
+    assert!(db.fails(&["serve"]).contains("ADZERO_UPSTREAM"));
     assert!(
         db.fails(&["serve", "--upstream", "192.168.1.1"])
             .contains("aucune liste")

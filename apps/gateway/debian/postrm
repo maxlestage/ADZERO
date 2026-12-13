@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+fi
+if [ "$1" = purge ]; then
+    deb-systemd-helper purge adzero.service >/dev/null || true
+fi
+
+# La base (statistiques, appareils, listes) n'est effacée qu'à la purge.
+# L'utilisateur système adzero est gardé, comme le veut l'usage Debian.
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/adzero
+fi
+
+exit 0

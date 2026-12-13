@@ -7,7 +7,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 |---|---|---|
 | 1. ADZERO CORE | Architecture Rust, types, décision, configuration, stockage | **Livrée (0.1.0)** |
 | 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | **Livrée (0.2.0, mises à jour des listes en 0.3.0)** |
-| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale livrés (0.4.0) ; paquets à faire |
+| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0) ; mesures sur le matériel de référence à faire |
 | 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | À faire |
 | 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | À faire |
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
@@ -48,8 +48,12 @@ sera choisie.
 Livré en 0.4.0 : service systemd durci, arrêt propre sur signal, API
 locale authentifiée ([référence](api.md)).
 
-1. **Paquets** pour la passerelle de référence (Debian/Raspberry Pi OS, ARM64
-   et x86-64), puis mesures du §11 sur ce matériel.
+Livré en 0.5.0 : paquets Debian `amd64` et `arm64`, testés sous systemd dans
+la CI.
+
+1. **Passerelle de référence** : choisir le matériel (Raspberry Pi 4 ou 5,
+   mini-PC), y installer le paquet et refaire les mesures du §11. Le binaire
+   `arm64` n'a tourné qu'en émulation.
 2. **`adzero-ffi`** (phases 4-5) : liaison du moteur pour Kotlin et Swift
    (UniFFI), puis `VpnService` et Network Extension.
 

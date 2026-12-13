@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: ADZERO
+Source: https://github.com/maxlestage/ADZERO
+
+Files: *
+Copyright: les auteurs d'ADZERO
+License: non définie
+ La licence d'ADZERO n'est pas encore choisie ; voir le dépôt.

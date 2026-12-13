@@ -1,5 +1,22 @@
 # Journal des modifications
 
+## 0.5.0 — phase 3 : paquets Debian
+
+- Paquets `.deb` `amd64` et `arm64` (`apps/gateway/debian/build.sh`) pour
+  Debian 11+, Ubuntu 20.04+ et Raspberry Pi OS : binaire compilé pour glibc
+  2.31 (cargo-zigbuild), utilisateur `adzero` créé par systemd-sysusers,
+  configuration `/etc/adzero/adzero.env` conservée lors des mises à jour,
+  service installé sans être démarré, redémarré lors d'une mise à jour ;
+  `apt purge` efface la base.
+- CI : construction des deux paquets, contrôle de glibc et lintian, puis
+  installation et exécution du service sous un vrai systemd (blocage,
+  transmission, API, arrêt propre, purge). Paquets publiés en artefact.
+- Correction : juste après l'installation, avant que la base existe,
+  `adzero` utilisait une base dans le dossier personnel au lieu de
+  `/var/lib/adzero/adzero.db`.
+- `adzero serve` sans résolveur amont explique où l'indiquer ; l'exemple de
+  configuration ne propose plus d'adresse par défaut.
+
 ## 0.4.0 — phase 3 : service système et API locale
 
 - Service systemd durci (`apps/gateway`) : utilisateur dédié `adzero`, seule

@@ -5,7 +5,7 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phase 3 en cours, version 0.4.0.** Le moteur, les règles, le centre de
+> **État : phase 3 en cours, version 0.5.0.** Le moteur, les règles, le centre de
 > compatibilité, le stockage local, la passerelle DNS (`adzero serve`, service
 > systemd) et son API locale fonctionnent. Les applications mobiles et TV et la détection audiovisuelle
 > viendront dans les phases suivantes ([feuille de route](documentation/roadmap.md)).
@@ -108,7 +108,8 @@ adzero serve --upstream 192.168.1.1
 - Les listes, la liste blanche, les appareils et la pause sont relus toutes
   les 5 secondes : pas besoin de redémarrer.
 
-Installation comme service : [apps/gateway](apps/gateway/README.md).
+Installation comme service, par paquet Debian (`amd64`, `arm64`) ou depuis les
+sources : [apps/gateway](apps/gateway/README.md).
 
 ## L'API locale
 

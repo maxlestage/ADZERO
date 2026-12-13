@@ -9,7 +9,36 @@ Matériel : n'importe quelle machine Linux allumée en permanence (mini-PC,
 Raspberry Pi, NAS, serveur domestique). Avec 200 000 domaines bloqués, le
 service occupe environ 35 Mo de mémoire.
 
-## Installation (systemd)
+## Installation par paquet (Debian, Ubuntu, Raspberry Pi OS)
+
+Paquets `amd64` (mini-PC, NAS) et `arm64` (Raspberry Pi 3, 4 et 5 avec un
+système 64 bits) ; il faut Debian 11, Ubuntu 20.04, Raspberry Pi OS bullseye
+ou plus récent. Les paquets sont produits par la CI (artefact
+`adzero-deb`), ou localement :
+
+```sh
+pip install ziglang && cargo install cargo-zigbuild
+rustup target add aarch64-unknown-linux-gnu
+apps/gateway/debian/build.sh arm64          # ou amd64 → target/deb/
+```
+
+Puis, sur la passerelle :
+
+```sh
+sudo apt install ./adzero_0.5.0_arm64.deb
+sudoedit /etc/adzero/adzero.env             # ADZERO_UPSTREAM, obligatoire
+sudo -u adzero adzero lists add pubs https://exemple.org/liste-pubs.txt
+sudo -u adzero adzero lists update
+sudo systemctl enable --now adzero
+journalctl -u adzero -f
+```
+
+Le paquet crée l'utilisateur `adzero` et `/var/lib/adzero`, installe le
+service sans le démarrer (il faut d'abord un résolveur amont et une liste),
+et le redémarre lors d'une mise à jour. `apt remove` garde la base et la
+configuration ; `apt purge` les efface.
+
+## Installation depuis les sources (systemd)
 
 ```sh
 # 1. Le programme
@@ -75,8 +104,10 @@ minimum :
 Arrêt : `SIGTERM` (envoyé par `systemctl stop`) arrête le service proprement,
 après avoir écrit les dernières détections.
 
-L'unité est vérifiée par `systemd-analyze verify` dans la CI ; elle n'a pas
-encore été exercée sur la passerelle de référence.
+La CI installe le paquet sur une machine Ubuntu avec systemd, démarre le
+service, vérifie un blocage, une réponse transmise, l'API, l'arrêt propre
+puis la purge. Le service n'a pas encore tourné sur la passerelle de
+référence (Raspberry Pi) : le binaire `arm64` n'est testé qu'en émulation.
 
 ## API locale
 
@@ -91,6 +122,9 @@ sudo systemctl restart adzero
 L'API n'écoute qu'en local ; voir [la référence](../../documentation/api.md).
 
 ## Mise à jour d'ADZERO
+
+Avec le paquet : `sudo apt install ./adzero_<version>_<arch>.deb`. Depuis
+les sources :
 
 ```sh
 cargo build --release

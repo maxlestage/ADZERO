@@ -43,6 +43,62 @@ jobs:
           # unités du système de la machine de CI).
           if echo "$out" | grep -F "adzero.service"; then exit 1; fi
 
+  packages:
+    name: Paquets Debian (amd64, arm64) et service sous systemd
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - name: Outils (zig, lintian)
+        run: |
+          pip install ziglang
+          sudo apt-get update -q && sudo apt-get install -y -q lintian
+      - name: Construction
+        run: |
+          apps/gateway/debian/build.sh amd64
+          apps/gateway/debian/build.sh arm64
+          for f in target/*-unknown-linux-gnu/release/adzero; do
+            # glibc 2.31 au plus : Debian 11, Ubuntu 20.04, Raspberry Pi OS bullseye.
+            v=$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            echo "$f : $v"
+            [ "$(printf '%s\nGLIBC_2.31\n' "$v" | sort -V | tail -1)" = GLIBC_2.31 ]
+          done
+      - name: lintian
+        run: lintian --fail-on error target/deb/*.deb
+      - name: Installation et service sous systemd
+        run: |
+          set -x
+          sudo dpkg -i target/deb/adzero_*_amd64.deb
+          echo "0.0.0.0 ads.example.com" | sudo tee /etc/adzero/ci-ads.txt
+          printf '%s\n' ADZERO_UPSTREAM=127.0.0.53 ADZERO_LISTEN=127.0.0.1:5300 \
+            ADZERO_ADS=/etc/adzero/ci-ads.txt ADZERO_API=127.0.0.1:8053 | sudo tee -a /etc/adzero/adzero.env
+          token=$(sudo -u adzero adzero api token)
+          sudo systemctl start adzero
+          sleep 3
+          systemctl is-active adzero
+          q() { python3 apps/gateway/ci/dns-query.py 127.0.0.1 5300 "$1"; }
+          [ "$(q x.ads.example.com)" = "0 0.0.0.0" ]
+          q github.com | grep '^0 [0-9]'
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8053/api/v1/status
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8053/api/v1/status)" = 401 ]
+          systemd-analyze security adzero.service | tail -1
+          sudo systemctl stop adzero
+          sudo journalctl -u adzero --no-pager | tee journal.txt
+          grep -q "arrêté proprement" journal.txt
+          sudo -u adzero adzero history | grep x.ads.example.com
+          sudo dpkg -P adzero
+          [ ! -e /var/lib/adzero ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adzero-deb
+          path: target/deb/*.deb
+
   msrv:
     name: Version minimale de Rust (1.89)
     runs-on: ubuntu-latest

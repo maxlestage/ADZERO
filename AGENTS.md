@@ -23,6 +23,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir` ; tests contre un serveur HTTP local |
 | `crates/adzero-api` | `Api::handle` (sans réseau, testable), `serve` (tiny_http, local seulement) ; référence dans `documentation/api.md` |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
+| `apps/gateway` | service systemd, configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI |
 | `documentation/` | décisions verrouillées, feuille de route |
 
 ## Règles

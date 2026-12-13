@@ -1,0 +1,33 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    systemd-sysusers /usr/lib/sysusers.d/adzero.conf
+    install -d -o adzero -g adzero -m 0750 /var/lib/adzero
+
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null || true
+        # Mise à jour : un service en marche reprend avec la nouvelle
+        # version (la base est migrée au démarrage).
+        deb-systemd-invoke try-restart adzero.service >/dev/null || true
+    fi
+
+    if [ -z "$2" ]; then
+        cat <<'MESSAGE'
+
+ADZERO est installé, mais pas démarré : il faut d'abord le configurer.
+
+  1. Résolveur amont (le routeur, par exemple) dans /etc/adzero/adzero.env :
+       sudoedit /etc/adzero/adzero.env
+  2. Une liste de filtrage :
+       sudo -u adzero adzero lists add pubs https://exemple.org/liste.txt
+       sudo -u adzero adzero lists update
+  3. Démarrage :
+       sudo systemctl enable --now adzero
+
+Guide : /usr/share/doc/adzero/README.md
+MESSAGE
+    fi
+fi
+
+exit 0

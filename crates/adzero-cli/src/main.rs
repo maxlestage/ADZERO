@@ -108,7 +108,7 @@ struct ServeArgs {
     listen: SocketAddr,
     /// Résolveur amont, par exemple le routeur : 192.168.1.1 (port 53 par défaut).
     #[arg(long, env = "ADZERO_UPSTREAM", value_parser = parse_dns_server)]
-    upstream: SocketAddr,
+    upstream: Option<SocketAddr>,
     /// Liste locale de domaines publicitaires (hosts, domaines ou Adblock) ;
     /// répétable, ou séparée par des virgules dans la variable.
     #[arg(
@@ -355,14 +355,17 @@ fn db_path(explicit: Option<PathBuf>) -> PathBuf {
     if let Some(path) = std::env::var_os("ADZERO_DB") {
         return PathBuf::from(path);
     }
-    // Installation système (paquet, service systemd).
-    // Un dossier illisible (droits de l'utilisateur adzero) compte aussi :
-    // l'ouverture expliquera comment faire.
+    // Installation système (paquet, service systemd) : le dossier suffit,
+    // la base n'existe qu'après la première commande. Un dossier illisible
+    // (droits de l'utilisateur adzero) compte aussi : l'ouverture expliquera
+    // comment faire.
     let system = PathBuf::from(SYSTEM_DB);
-    match std::fs::metadata(&system) {
-        Ok(_) => return system,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return system,
-        Err(_) => {}
+    if let Some(dir) = system.parent() {
+        match std::fs::metadata(dir) {
+            Ok(meta) if meta.is_dir() => return system,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return system,
+            _ => {}
+        }
     }
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -753,6 +756,10 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
         update_hours,
         api,
     } = args;
+    let upstream = upstream.ok_or(
+        "résolveur amont manquant : --upstream ADRESSE, ou ADZERO_UPSTREAM \
+         (pour le service : dans /etc/adzero/adzero.env)",
+    )?;
     let sources: Vec<ListSource> = store.list_sources()?.into_iter().filter(|s| s.enabled).collect();
     let has_api_token = adzero_api::has_token(&store)?;
     if ads.is_empty() && trackers.is_empty() && sources.is_empty() {
