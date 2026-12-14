@@ -2,17 +2,64 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>ADZERO — moins de publicités, sans tricher</title>
 <meta name="description" content="ADZERO bloque les publicités et les traqueurs identifiables sur vos téléviseurs, téléphones et tablettes, localement, sans compte et sans collecter vos données.">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e6edf5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="{{SITE_URL}}/">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ADZERO">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-startup-image" href="icons/splash-1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1206x2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1179x2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1284x2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1125x2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1242x2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-828x1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1242x2208.png" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-750x1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-2048x2732.png" media="(device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1668x2388.png" media="(device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1640x2360.png" media="(device-width: 820px) and (device-height: 1180px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1620x2160.png" media="(device-width: 810px) and (device-height: 1080px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1488x2266.png" media="(device-width: 744px) and (device-height: 1133px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ADZERO">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:url" content="{{SITE_URL}}/">
+<meta property="og:title" content="ADZERO — moins de publicités et de traqueurs, sans tricher">
+<meta property="og:description" content="Bloque les publicités et traqueurs identifiables sur iPhone, iPad, Android et Smart TV. Local, sans compte, aucune donnée de visionnage.">
+<meta property="og:image" content="{{SITE_URL}}/icons/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="ADZERO : moins de publicités et de traqueurs, sans tricher. Local, sans compte, aucune donnée de visionnage.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="ADZERO — moins de publicités et de traqueurs, sans tricher">
+<meta name="twitter:description" content="Local, sans compte, aucune donnée de visionnage. iPhone, iPad, Android, Smart TV.">
+<meta name="twitter:image" content="{{SITE_URL}}/icons/og.png">
+<meta name="twitter:image:alt" content="ADZERO : moins de publicités et de traqueurs, sans tricher.">
 <link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#contenu">Aller au contenu</a>
+<div class="banner" id="update" role="status" hidden>Une nouvelle version du site est prête.
+  <button type="button" class="button small" id="reload">Recharger</button></div>
+<div class="banner muted" id="offline" role="status" hidden>Hors ligne : vous consultez la version enregistrée.</div>
 <header class="top">
   <div class="wrap bar">
     <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"> ADZERO</a>
@@ -33,6 +80,12 @@
       <p class="lead">ADZERO bloque les publicités et les traqueurs identifiables sur vos
         téléviseurs, téléphones et tablettes. Tout se passe chez vous&nbsp;: pas de compte,
         pas de serveur ADZERO, aucune donnée de visionnage collectée.</p>
+      <div class="actions">
+        <button type="button" class="button primary" id="install" hidden>Installer l’application</button>
+        <button type="button" class="button" id="share" hidden>Partager ADZERO</button>
+      </div>
+      <p class="hint" id="ios-install" hidden>Sur iPhone et iPad : touchez <strong>Partager</strong>
+        <svg class="glyph" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12M8 7l4-4 4 4M7 10H5v11h14V10h-2"/></svg> puis <strong>«&nbsp;Sur l’écran d’accueil&nbsp;»</strong> pour installer ADZERO comme une application.</p>
       <ul class="facts">
         <li><strong>Local</strong><span>les décisions sont prises sur l’appareil ou votre passerelle</span></li>
         <li><strong>Sûr</strong><span>dans le doute, ADZERO ne bloque rien</span></li>
@@ -61,8 +114,8 @@
           Tout le reste passe normalement, par le résolveur de votre box ou de votre opérateur.</p>
       </li>
     </ol>
-    <p class="note">Sur Android, ADZERO crée son propre VPN, local à l’appareil&nbsp;: aucun
-      abonnement, aucun serveur. Pour les téléviseurs qui ne peuvent rien installer, une
+    <p class="note">Sur iPhone, iPad et Android, ADZERO crée son propre VPN, local à l’appareil&nbsp;:
+      aucun abonnement, aucun serveur. Pour les téléviseurs qui ne peuvent rien installer, une
       passerelle (Raspberry Pi, mini-PC) protège toute la maison.</p>
   </section>
 
@@ -100,8 +153,8 @@
         <tbody>
           <tr><th scope="row">Toute la maison (passerelle Linux)</th><td>Raspberry Pi, mini-PC ou NAS sous Debian, Ubuntu ou Raspberry Pi OS</td><td><span class="state ok">Fonctionne</span> paquets testés automatiquement</td></tr>
           <tr><th scope="row">Smart TV (Samsung, LG…)</th><td>Par la passerelle&nbsp;: rien à installer sur le téléviseur</td><td><span class="state ok">Fonctionne</span> via la passerelle</td></tr>
+          <tr><th scope="row">iPhone et iPad</th><td>Application avec VPN local (extension réseau)</td><td><span class="state test">En test</span> priorité actuelle, pas encore essayée sur appareil</td></tr>
           <tr><th scope="row">Android et Android TV</th><td>Application avec VPN local</td><td><span class="state test">En test</span> pas encore essayée sur appareil</td></tr>
-          <tr><th scope="row">iPhone et iPad</th><td>Application (extension réseau)</td><td><span class="state soon">À venir</span></td></tr>
           <tr><th scope="row">Apple TV</th><td>Application</td><td><span class="state soon">À venir</span></td></tr>
         </tbody>
       </table>
@@ -118,7 +171,7 @@
       <li><strong>Rien ne part chez ADZERO</strong>&nbsp;: il n’y a pas de serveur ADZERO.</li>
       <li><strong>Pas d’historique de visionnage</strong>&nbsp;: seuls les domaines effectivement bloqués sont gardés, sur l’appareil.</li>
       <li><strong>Pas de sauvegarde dans le nuage</strong> des données de l’application.</li>
-      <li><strong>Ce site</strong> ne charge aucune ressource extérieure et ne contient ni traceur ni cookie.</li>
+      <li><strong>Ce site</strong> ne charge aucune ressource extérieure et ne contient ni traceur ni cookie ; il s’installe et se lit hors ligne.</li>
     </ul>
   </section>
 
@@ -126,10 +179,10 @@
     <h2>Questions</h2>
     <details>
       <summary>Faut-il un VPN ou un abonnement&nbsp;?</summary>
-      <p>Non. Sur Android, l’application crée elle-même un VPN local&nbsp;: Android vous demande
-        de l’autoriser à «&nbsp;configurer une connexion VPN&nbsp;», c’est celui d’ADZERO. Votre trafic
+      <p>Non. Sur iPhone, iPad et Android, l’application crée elle-même un VPN local&nbsp;: le
+        système vous demande de l’autoriser à ajouter une configuration VPN, c’est celle d’ADZERO. Votre trafic
         ne part vers aucun serveur extérieur, votre adresse IP et votre vitesse ne changent pas.
-        Android n’accepte qu’un VPN à la fois.</p>
+        Le système n’accepte qu’un VPN actif à la fois.</p>
     </details>
     <details>
       <summary>Les publicités des vidéos vont-elles disparaître&nbsp;?</summary>
@@ -157,8 +210,9 @@
     </details>
     <details>
       <summary>Quand pourrai-je l’installer&nbsp;?</summary>
-      <p>La passerelle Linux fonctionne déjà. L’application Android est en test&nbsp;; les
-        applications Apple suivront. ADZERO n’annonce une plateforme qu’une fois testée.</p>
+      <p>La passerelle Linux fonctionne déjà. Les applications iPhone, iPad et Android sont en
+        test, l’iPhone en priorité&nbsp;; l’Apple TV suivra. ADZERO n’annonce une plateforme
+        qu’une fois testée. Ce site, lui, s’installe dès maintenant sur l’écran d’accueil.</p>
     </details>
   </section>
 </main>

@@ -1,0 +1,32 @@
+{
+  "id": "./",
+  "name": "ADZERO — moins de publicités, sans tricher",
+  "short_name": "ADZERO",
+  "description": "Bloque les publicités et traqueurs identifiables sur iPhone, iPad, Android et Smart TV. Local, sans compte, aucune donnée de visionnage.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "./?source=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#1e3a5f",
+  "theme_color": "#1e3a5f",
+  "categories": ["utilities", "security", "productivity"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "icons/screenshot-narrow.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "ADZERO sur téléphone : moins de publicités et de traqueurs, sans tricher." },
+    { "src": "icons/screenshot-wide.png", "sizes": "1280x800", "type": "image/png", "form_factor": "wide", "label": "ADZERO sur ordinateur : fonctionnement, promesses et appareils." }
+  ],
+  "shortcuts": [
+    { "name": "Comment ça marche", "short_name": "Fonctionnement", "url": "./#fonctionnement", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Appareils pris en charge", "short_name": "Appareils", "url": "./#appareils", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Questions fréquentes", "short_name": "Questions", "url": "./#questions", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

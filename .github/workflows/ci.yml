@@ -100,12 +100,24 @@ jobs:
           path: target/deb/*.deb
 
   site:
-    name: Site public (construction et contrôles)
+    name: Site public (PWA, construction et essai dans Chromium)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Version remplacée, aucune ressource extérieure, ancres valides.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Version remplacée, aucune ressource extérieure, ancres et fichiers cités présents.
       - run: site/build.sh dist
+      - name: Playwright et Chromium
+        run: |
+          cd "$RUNNER_TEMP"
+          npm install --no-save --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+      # Installable, hors ligne, mise à jour, iPhone, aucune requête extérieure.
+      - run: node site/test.js dist
+        env:
+          NODE_PATH: ${{ runner.temp }}/node_modules
 
   licenses:
     name: Mentions des licences tierces à jour

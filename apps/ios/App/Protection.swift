@@ -1,5 +1,5 @@
 import Foundation
-import NetworkExtension
+@preconcurrency import NetworkExtension
 
 /// La configuration VPN d'ADZERO dans les réglages d'iOS : la créer, la
 /// démarrer, l'arrêter, la rendre permanente (« à la demande »).
