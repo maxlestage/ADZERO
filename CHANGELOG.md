@@ -9,7 +9,9 @@
   SERVFAIL si le résolveur se tait, VPN permanent, maintenance toutes les
   5 s, listes revérifiées chaque jour. Écran : état, pause, listes,
   détections, faux positifs, domaines autorisés, licences ; avertissement
-  quand le DNS privé strict empêche le filtrage. Aucune donnée sauvegardée
+  quand le DNS privé strict empêche le filtrage. Avant la demande d'Android,
+  une explication : le VPN est celui d'ADZERO, local, sans abonnement ni
+  serveur. Aucune donnée sauvegardée
   dans le nuage.
 - `adzero-dns::tunnel` : lecture et écriture des paquets IPv4/IPv6 + UDP
   (sommes de contrôle RFC 1071), fragments refusés ; `truncated` : réponse

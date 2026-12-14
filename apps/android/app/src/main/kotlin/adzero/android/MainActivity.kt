@@ -91,10 +91,18 @@ class MainActivity : Activity() {
         val consent = VpnService.prepare(this)
         if (consent == null) {
             launchService()
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityForResult(consent, REQUEST_VPN)
+            return
         }
+        // Avant la demande d'Android : expliquer que le VPN est celui d'ADZERO, local.
+        AlertDialog.Builder(this)
+            .setTitle(R.string.vpn_intro_title)
+            .setMessage(R.string.vpn_intro)
+            .setPositiveButton(R.string.vpn_intro_continue) { _, _ ->
+                @Suppress("DEPRECATION")
+                startActivityForResult(consent, REQUEST_VPN)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun launchService() {
@@ -140,6 +148,7 @@ class MainActivity : Activity() {
             else -> getString(R.string.state_inactive)
         }
         toggle.text = getString(if (running) R.string.disable else R.string.enable)
+        findViewById<TextView>(R.id.vpn_hint).visibility = if (running) View.GONE else View.VISIBLE
         statistics.text = statisticsText(snapshot.status.statistics)
 
         lists.removeAllViews()

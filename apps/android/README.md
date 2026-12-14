@@ -25,6 +25,9 @@ d'Android 7 (API 24) ; ABI `arm64-v8a`, `armeabi-v7a` et `x86_64`.
   aucun programme regardé n'est enregistré.
 - DNS privé en mode strict (fournisseur nommé) : Android contourne le VPN
   pour le DNS ; l'écran l'indique et ADZERO ne filtre rien dans ce cas.
+- Aucun VPN à fournir : l'application crée le sien. Avant la demande
+  d'autorisation d'Android, l'écran explique qu'il est local, sans
+  abonnement ni serveur, et qu'Android n'accepte qu'un VPN à la fois.
 - Mode VPN permanent pris en charge (`SUPPORTS_ALWAYS_ON`) : Paramètres →
   Réseau → VPN → ADZERO → VPN permanent.
 

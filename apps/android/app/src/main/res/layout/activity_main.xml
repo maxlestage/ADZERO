@@ -39,6 +39,14 @@
             android:layout_height="wrap_content"
             android:text="@string/enable" />
 
+        <TextView
+            android:id="@+id/vpn_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingVertical="4dp"
+            android:text="@string/vpn_hint"
+            android:textSize="13sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
