@@ -159,6 +159,11 @@ jobs:
       - run: node crates/adzero-api/tests/control-ui.js target/debug/adzero
         env:
           NODE_PATH: ${{ runner.temp }}/node_modules
+      # Une seconde fois, processeur ralenti : courses entre requêtes et affichage.
+      - run: node crates/adzero-api/tests/control-ui.js target/debug/adzero
+        env:
+          NODE_PATH: ${{ runner.temp }}/node_modules
+          ADZERO_UI_SLOW: 4
 
   licenses:
     name: Mentions des licences tierces à jour

@@ -60,13 +60,22 @@ function dnsQuery(port, name) {
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
   });
   const page = await context.newPage();
+  // ADZERO_UI_SLOW=6 : processeur 6 fois plus lent (courses entre requêtes).
+  if (process.env.ADZERO_UI_SLOW) {
+    const slow = await context.newCDPSession(page);
+    await slow.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.ADZERO_UI_SLOW) });
+  }
   const errors = [];
   let offline = false;
   page.on('console', (m) => { if (m.type() === 'error' && !offline && !/401|403/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('request', (r) => { if (!r.url().startsWith(origin + '/')) errors.push('externe ' + r.url()); });
   page.on('dialog', (d) => d.accept());
-  const toast = async () => { await page.waitForSelector('#toast:not([hidden])'); return page.textContent('#toast'); };
+  // Attend une notification contenant `text` (une précédente peut être encore affichée).
+  const toast = async (text) => {
+    await page.waitForFunction((t) => { const el = document.querySelector('#toast'); return !el.hidden && el.textContent.includes(t); }, text, { timeout: 10000 }).catch(() => {});
+    return page.textContent('#toast');
+  };
 
   await page.goto(origin + '/');
   await page.evaluate(() => navigator.serviceWorker.ready);
@@ -116,7 +125,7 @@ function dnsQuery(port, name) {
   ok(await page.evaluate(() => document.activeElement.id === 'title'), 'changement d\'onglet annoncé (focus sur le titre)');
   await page.waitForSelector('#history li button');
   await page.click('#history li button[aria-label="Débloquer pubs.exemple.com"]');
-  ok((await toast()).includes("pubs.exemple.com n'est plus bloqué"), 'faux positif : domaine débloqué');
+  ok((await toast("n'est plus bloqué")).includes("pubs.exemple.com n'est plus bloqué"), 'faux positif : domaine débloqué');
   ok(cli('allow', 'list').includes('pubs.exemple.com'), 'domaine sur la liste blanche de la passerelle');
 
   // Appareils : ajout, exclusion, codes d'appairage.
@@ -129,8 +138,8 @@ function dnsQuery(port, name) {
   await page.waitForSelector('#devices li .title');
   ok((await page.textContent('#devices')).includes('Smart TV Tizen · 192.168.1.42'), 'appareil ajouté avec son adresse');
   await page.click('#devices .switch input');
-  await page.waitForSelector('#toast:not([hidden])');
-  ok((await page.textContent('#toast')).includes("n'est plus filtré"), 'appareil exclu du filtrage');
+  ok((await toast("n'est plus filtré")).includes("Télé du salon n'est plus filtré"), 'appareil exclu du filtrage');
+  ok(cli('device', 'list').includes('exclu'), "exclusion enregistrée par la passerelle");
   ok((await page.textContent('#clients')).includes('cet appareil'), 'cet appareil reconnu parmi les accès');
   await page.click('#new-code');
   await page.waitForSelector('#code-card:not([hidden])');
@@ -141,7 +150,7 @@ function dnsQuery(port, name) {
   await page.click('[data-tab=settings]');
   await page.fill('#allow-domain', 'Exemple.FR');
   await page.click('#allow-form button');
-  ok((await toast()).includes('exemple.fr ne sera plus bloqué'), 'domaine ajouté à la liste blanche');
+  ok((await toast('ne sera plus bloqué')).includes('exemple.fr ne sera plus bloqué'), 'domaine ajouté à la liste blanche');
   await page.waitForFunction(() => document.querySelector('#allowlist').textContent.includes('exemple.fr'));
   ok((await page.$$('#platforms li')).length > 5, 'plateformes listées');
   ok((await page.textContent('#events')).length > 0, 'journal de sécurité');

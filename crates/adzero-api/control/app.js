@@ -13,7 +13,8 @@ const state = {
   devices: [],
   timer: null,
   codeTimer: null,
-  loading: false,
+  loading: null,
+  again: false,
 };
 
 // ---- Outils ----------------------------------------------------------------
@@ -215,17 +216,30 @@ for (const button of document.querySelectorAll("[data-tab]")) {
   button.addEventListener("click", () => showTab(button.dataset.tab, true));
 }
 
+/** Recharge l'onglet affiché. Pendant un chargement, la demande n'est pas
+    perdue : un nouveau chargement suit, pour montrer l'état après l'action. */
 async function refresh() {
-  if (!localStorage.getItem(TOKEN_KEY) || state.loading) return;
-  state.loading = true;
+  if (!localStorage.getItem(TOKEN_KEY)) return;
+  if (state.loading) {
+    state.again = true;
+    return state.loading;
+  }
   $("refresh").classList.add("spin");
+  state.loading = (async () => {
+    do {
+      state.again = false;
+      try {
+        const stale = await ({ home: loadHome, history: loadHistory, devices: loadDevices, settings: loadSettings })[state.tab]();
+        showStale(stale);
+      } catch (error) {
+        if (error.status !== 401) toast(error.message);
+      }
+    } while (state.again && localStorage.getItem(TOKEN_KEY));
+  })();
   try {
-    const stale = await ({ home: loadHome, history: loadHistory, devices: loadDevices, settings: loadSettings })[state.tab]();
-    showStale(stale);
-  } catch (error) {
-    if (error.status !== 401) toast(error.message);
+    await state.loading;
   } finally {
-    state.loading = false;
+    state.loading = null;
     $("refresh").classList.remove("spin");
   }
 }
