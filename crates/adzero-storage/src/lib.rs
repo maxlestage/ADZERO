@@ -25,12 +25,13 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use thiserror::Error;
 
 /// La version du schéma que cette version d'ADZERO sait lire.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_initial.sql"),
     include_str!("../migrations/0002_device_address.sql"),
     include_str!("../migrations/0003_list_sources.sql"),
+    include_str!("../migrations/0004_api_clients.sql"),
 ];
 
 const PAUSED_UNTIL: &str = "protection.paused_until";
@@ -162,6 +163,19 @@ pub fn validate_list_name(name: &str) -> Result<()> {
     } else {
         Err(StoreError::InvalidListName(name.to_owned()))
     }
+}
+
+/// Un appareil appairé au centre de contrôle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiClient {
+    /// Identifiant.
+    pub id: i64,
+    /// Nom donné à l'appairage (« iPhone de Max »).
+    pub name: String,
+    /// Date d'appairage.
+    pub created_at: UnixSeconds,
+    /// Dernière requête (à la minute près).
+    pub last_seen: Option<UnixSeconds>,
 }
 
 /// La base locale.
@@ -549,6 +563,84 @@ impl Store {
             .setting(PAUSED_UNTIL)?
             .and_then(|v| v.parse::<UnixSeconds>().ok());
         Ok(until.filter(|until| *until > now))
+    }
+
+    // ---- Appareils appairés à l'API ------------------------------------
+
+    /// Appaire un appareil : `token_sha256` est l'empreinte de son jeton.
+    pub fn add_api_client(&self, name: &str, token_sha256: &str, now: UnixSeconds) -> Result<ApiClient> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+            return Err(StoreError::Inconsistent(
+                "nom d'appareil appairé : 1 à 64 caractères",
+            ));
+        }
+        if token_sha256.len() != 64 {
+            return Err(StoreError::Inconsistent("empreinte de jeton"));
+        }
+        self.conn.execute(
+            "INSERT INTO api_clients (name, token_sha256, created_at) VALUES (?1, ?2, ?3)",
+            params![name, token_sha256, now],
+        )?;
+        Ok(ApiClient {
+            id: self.conn.last_insert_rowid(),
+            name: name.to_owned(),
+            created_at: now,
+            last_seen: None,
+        })
+    }
+
+    /// Les appareils appairés, du plus ancien au plus récent.
+    pub fn api_clients(&self) -> Result<Vec<ApiClient>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, created_at, last_seen FROM api_clients ORDER BY id")?;
+        let clients = stmt
+            .query_map([], |row| {
+                Ok(ApiClient {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    created_at: row.get(2)?,
+                    last_seen: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(clients)
+    }
+
+    /// L'appareil appairé dont le jeton a cette empreinte ; note sa venue
+    /// (au plus une écriture par minute).
+    pub fn api_client_seen(&self, token_sha256: &str, now: UnixSeconds) -> Result<Option<i64>> {
+        let found: Option<(i64, Option<i64>)> = self
+            .conn
+            .query_row(
+                "SELECT id, last_seen FROM api_clients WHERE token_sha256 = ?1",
+                [token_sha256],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((id, last_seen)) = found else {
+            return Ok(None);
+        };
+        if last_seen.is_none_or(|seen| now - seen >= 60) {
+            self.conn
+                .execute("UPDATE api_clients SET last_seen = ?1 WHERE id = ?2", [now, id])?;
+        }
+        Ok(Some(id))
+    }
+
+    /// Révoque un appareil appairé : son jeton cesse de fonctionner.
+    pub fn remove_api_client(&self, id: i64) -> Result<()> {
+        if self.conn.execute("DELETE FROM api_clients WHERE id = ?1", [id])? == 0 {
+            return Err(StoreError::NotFound(format!("appareil appairé {id}")));
+        }
+        Ok(())
+    }
+
+    /// Supprime le réglage `key`.
+    pub fn remove_setting(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
     }
 
     // ---- Préférences -----------------------------------------------------

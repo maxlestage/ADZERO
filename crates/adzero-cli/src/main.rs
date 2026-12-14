@@ -90,15 +90,28 @@ enum Command {
         /// Numéro de la détection (colonne « n° » de `adzero history`).
         id: i64,
     },
-    /// API locale (HTTP/JSON) pour le Control Center et les applications.
+    /// API locale (HTTP/JSON), centre de contrôle et appareils appairés.
     #[command(subcommand)]
     Api(ApiCommand),
 }
 
 #[derive(Subcommand)]
 enum ApiCommand {
-    /// Crée un nouveau jeton d'accès ; le précédent cesse de fonctionner.
+    /// Crée un nouveau jeton principal ; le précédent cesse de fonctionner.
     Token,
+    /// Crée un code d'appairage (10 minutes, usage unique) pour ouvrir le
+    /// centre de contrôle sur un nouvel appareil.
+    Pair,
+    /// Liste les appareils appairés.
+    Clients,
+    /// Révoque un appareil appairé : son accès cesse aussitôt.
+    Revoke {
+        /// Numéro de l'appareil (colonne « n° » de `adzero api clients`).
+        id: i64,
+    },
+    /// Affiche l'autorité de certification du centre de contrôle (créée au
+    /// besoin) : nom, empreinte à comparer sur l'iPhone, fichier.
+    Certificate,
 }
 
 #[derive(clap::Args)]
@@ -136,6 +149,10 @@ struct ServeArgs {
     /// adresse locale seulement). Jeton : `adzero api token`.
     #[arg(long, env = "ADZERO_API", value_name = "ADRESSE")]
     api: Option<SocketAddr>,
+    /// Démarre le centre de contrôle chiffré (HTTPS) sur cette adresse
+    /// privée de la passerelle : 192.168.1.10 (port 8443 par défaut).
+    #[arg(long, env = "ADZERO_CONTROL", value_name = "ADRESSE", value_parser = parse_control)]
+    control: Option<SocketAddr>,
 }
 
 #[derive(Subcommand)]
@@ -340,6 +357,42 @@ fn run(cli: Cli) -> CliResult {
                 "Jeton de l'API locale : à garder secret, il ne sera plus affiché \
                  (seule son empreinte est conservée). En-tête : Authorization: Bearer <jeton>"
             );
+        }
+        Command::Api(ApiCommand::Pair) => {
+            let code = adzero_api::new_pairing_code(&store, now)?;
+            println!("{}", code.code);
+            eprintln!(
+                "Code d'appairage, valable 10 minutes et une seule fois : à saisir dans le \
+                 centre de contrôle, sur l'appareil à appairer (5 essais au plus)."
+            );
+        }
+        Command::Api(ApiCommand::Clients) => {
+            let clients = store.api_clients()?;
+            if clients.is_empty() {
+                println!("Aucun appareil appairé. Pour en ajouter un : adzero api pair");
+            }
+            for c in clients {
+                let seen = c
+                    .last_seen
+                    .map_or_else(|| "jamais vu".to_owned(), |t| format!("vu {}", ago(now, t)));
+                println!(
+                    "n° {:<4} {:<32} appairé {}, {seen}",
+                    c.id,
+                    c.name,
+                    ago(now, c.created_at)
+                );
+            }
+        }
+        Command::Api(ApiCommand::Revoke { id }) => {
+            store.remove_api_client(id)?;
+            println!("Appareil n° {id} révoqué : son accès a cessé.");
+        }
+        Command::Api(ApiCommand::Certificate) => {
+            let authority = adzero_api::certs::Authority::load_or_create(&control_dir(&path), now)
+                .map_err(|e| format!("autorité du centre de contrôle : {e}"))?;
+            println!("Autorité : {}", authority.common_name());
+            println!("Empreinte SHA-256 : {}", authority.fingerprint());
+            println!("Certificat : {}", authority.dir().join("ca.pem").display());
         }
     }
     Ok(())
@@ -742,6 +795,28 @@ fn parse_dns_server(text: &str) -> Result<SocketAddr, String> {
         .map_err(|_| format!("« {text} » n'est pas une adresse (exemples : 192.168.1.1, 9.9.9.9:53)"))
 }
 
+/// « il y a 5 min », « il y a 3 j ».
+fn ago(now: i64, then: i64) -> String {
+    match (now - then).max(0) {
+        s if s < 60 => "à l'instant".to_owned(),
+        s if s < 3600 => format!("il y a {} min", s / 60),
+        s if s < 86_400 => format!("il y a {} h", s / 3600),
+        s => format!("il y a {} j", s / 86_400),
+    }
+}
+
+/// Accepte `192.168.1.10` (port 8443) ou `192.168.1.10:9443`.
+fn parse_control(text: &str) -> Result<SocketAddr, String> {
+    text.parse::<SocketAddr>()
+        .or_else(|_| text.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, 8443)))
+        .map_err(|_| format!("« {text} » n'est pas une adresse (exemples : 192.168.1.10, 192.168.1.10:8443)"))
+}
+
+/// Le dossier de l'autorité du centre de contrôle, à côté de la base.
+fn control_dir(db: &Path) -> PathBuf {
+    db.parent().unwrap_or(Path::new(".")).join("control")
+}
+
 fn lists_dir(db: &Path) -> Result<ListDir, Box<dyn Error>> {
     Ok(ListDir::beside(db)?)
 }
@@ -755,6 +830,7 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
         retention_days,
         update_hours,
         api,
+        control,
     } = args;
     let upstream = upstream.ok_or(
         "résolveur amont manquant : --upstream ADRESSE, ou ADZERO_UPSTREAM \
@@ -838,6 +914,23 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
         }
         None => None,
     };
+    let control = match control {
+        Some(addr) => {
+            let control = adzero_api::serve_control(addr, db, &control_dir(db))
+                .map_err(|e| format!("centre de contrôle sur {addr} impossible : {e}"))?;
+            if let Some(info) = control.control() {
+                println!("Centre de contrôle : {}/", info.origin);
+                println!(
+                    "Installation sur un iPhone (une fois) : ouvrir {} dans Safari. \
+                     Autorité « {} », empreinte SHA-256 : {}",
+                    info.setup, info.authority, info.fingerprint
+                );
+            }
+            println!("Pour appairer un appareil : adzero api pair");
+            Some(control)
+        }
+        None => None,
+    };
     // SIGINT (Ctrl-C) et SIGTERM (systemd) : arrêt propre, dernières
     // détections écrites.
     let stop = Arc::new(AtomicBool::new(false));
@@ -845,8 +938,8 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
     ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))?;
     maintenance.run(&stop);
     server.stop();
-    if let Some(api) = api {
-        api.stop();
+    for server in [api, control].into_iter().flatten() {
+        server.stop();
     }
     println!("ADZERO arrêté proprement.");
     Ok(())

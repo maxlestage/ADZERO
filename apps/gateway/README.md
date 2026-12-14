@@ -25,7 +25,7 @@ apps/gateway/debian/build.sh arm64          # ou amd64 → target/deb/
 Puis, sur la passerelle :
 
 ```sh
-sudo apt install ./adzero_0.7.0_arm64.deb
+sudo apt install ./adzero_0.8.0_arm64.deb
 sudoedit /etc/adzero/adzero.env             # ADZERO_UPSTREAM, obligatoire
 sudo -u adzero adzero lists add pubs https://exemple.org/liste-pubs.txt
 sudo -u adzero adzero lists update
@@ -105,8 +105,9 @@ Arrêt : `SIGTERM` (envoyé par `systemctl stop`) arrête le service proprement,
 après avoir écrit les dernières détections.
 
 La CI installe le paquet sur une machine Ubuntu avec systemd, démarre le
-service, vérifie un blocage, une réponse transmise, l'API, l'arrêt propre
-puis la purge. Le service n'a pas encore tourné sur la passerelle de
+service, vérifie un blocage, une réponse transmise, l'API, le centre de
+contrôle en HTTPS (vérifié par curl avec l'autorité téléchargée) et
+l'appairage, l'arrêt propre puis la purge. Le service n'a pas encore tourné sur la passerelle de
 référence (Raspberry Pi) : le binaire `arm64` n'est testé qu'en émulation.
 
 ## API locale
@@ -120,6 +121,38 @@ sudo systemctl restart adzero
 ```
 
 L'API n'écoute qu'en local ; voir [la référence](../../documentation/api.md).
+
+## Centre de contrôle (iPhone, iPad, ordinateur)
+
+Le centre de contrôle se pilote depuis n'importe quel appareil de la maison,
+en HTTPS. Donner d'abord à la passerelle une **adresse fixe** (bail DHCP
+réservé dans le routeur), puis dans `/etc/adzero/adzero.env` :
+
+```sh
+ADZERO_CONTROL=192.168.1.10          # l'adresse de la passerelle (port 8443)
+```
+
+```sh
+sudo systemctl restart adzero
+sudo journalctl -u adzero | grep -A1 "Centre de contrôle"   # adresse et empreinte
+```
+
+Sur l'iPhone, une seule fois : ouvrir `http://192.168.1.10:8443/` dans
+Safari et suivre la page (profil, confiance, icône sur l'écran d'accueil).
+Puis, pour chaque appareil :
+
+```sh
+sudo -u adzero adzero api pair        # code à saisir, valable 10 minutes
+sudo -u adzero adzero api clients     # appareils appairés
+sudo -u adzero adzero api revoke 2    # retirer un accès
+```
+
+L'autorité de la passerelle (`/var/lib/adzero/control/`) ne peut garantir
+que des adresses du réseau local ; `adzero api certificate` affiche son
+empreinte. La supprimer (puis redémarrer) en crée une nouvelle : il faut
+alors réinstaller le profil sur chaque appareil. Le port 8443 n'a pas à être
+ouvert vers Internet, et ne doit pas l'être : la passerelle refuse les
+appareils hors du réseau local.
 
 ## Mise à jour d'ADZERO
 

@@ -403,3 +403,31 @@ fn sources_de_listes_et_versions() {
         Err(StoreError::NotFound(_))
     ));
 }
+
+#[test]
+fn appareils_appaires() {
+    let store = Store::open_in_memory().unwrap();
+    let hash = "a".repeat(64);
+    assert!(store.add_api_client("  ", &hash, NOW).is_err());
+    assert!(store.add_api_client("iPhone", "court", NOW).is_err());
+    let client = store.add_api_client(" iPhone ", &hash, NOW).unwrap();
+    assert_eq!(client.name, "iPhone");
+    assert!(
+        store.add_api_client("Autre", &hash, NOW).is_err(),
+        "empreinte unique"
+    );
+
+    assert_eq!(store.api_client_seen(&"b".repeat(64), NOW).unwrap(), None);
+    assert_eq!(store.api_client_seen(&hash, NOW + 5).unwrap(), Some(client.id));
+    assert_eq!(store.api_client_seen(&hash, NOW + 30).unwrap(), Some(client.id));
+    assert_eq!(store.api_clients().unwrap()[0].last_seen, Some(NOW + 5));
+    store.api_client_seen(&hash, NOW + 70).unwrap();
+    assert_eq!(store.api_clients().unwrap()[0].last_seen, Some(NOW + 70));
+
+    store.remove_api_client(client.id).unwrap();
+    assert!(store.api_clients().unwrap().is_empty());
+    assert!(matches!(
+        store.remove_api_client(client.id),
+        Err(StoreError::NotFound(_))
+    ));
+}

@@ -1,31 +1,39 @@
-//! # API locale ADZERO
+//! # API locale ADZERO et centre de contrôle
 //!
-//! Une API HTTP/JSON pour le Control Center et les applications : état,
+//! Une API HTTP/JSON pour le centre de contrôle et les applications : état,
 //! appareils, listes blanches, plateformes, compatibilité, historique,
-//! statistiques, listes téléchargées, pause. Préfixe : `/api/v1`.
+//! statistiques, listes téléchargées, pause, appareils appairés. Préfixe :
+//! `/api/v1`.
 //!
 //! ## Sécurité
 //!
-//! - **Locale seulement** : [`serve`] refuse une adresse d'écoute qui n'est
-//!   pas locale (`127.0.0.1`, `::1`). L'accès depuis le réseau, chiffré par
-//!   TLS, viendra avec le Control Center.
-//! - **Jeton obligatoire** : chaque requête, sauf `GET /api/v1/health`, porte
-//!   `Authorization: Bearer <jeton>`. Seule l'empreinte SHA-256 du jeton est
-//!   gardée ([`new_token`]) ; sans jeton configuré, l'API refuse tout.
-//! - **Pas de CORS** : une page web ne peut pas piloter l'API.
+//! - **Locale, ou chiffrée sur le réseau local.** [`serve`] n'écoute que sur
+//!   `127.0.0.1` ou `::1`. [`serve_control`] écoute sur une adresse privée
+//!   du réseau local, en **HTTPS seulement** pour l'API, avec un certificat
+//!   émis par l'autorité de la passerelle, limitée aux adresses locales
+//!   ([`certs`]) ; il ne sert que les appareils du réseau local.
+//! - **Jeton obligatoire** : chaque requête, sauf `GET /api/v1/health` et
+//!   l'appairage, porte `Authorization: Bearer <jeton>` : le jeton principal
+//!   ([`new_token`]) ou celui d'un appareil appairé (un par appareil,
+//!   révocable). Seules les empreintes SHA-256 sont gardées.
+//! - **Appairage** : un code à 8 caractères ([`new_pairing_code`]), valable
+//!   10 minutes, à usage unique, 5 essais au plus, s'échange contre le jeton
+//!   d'un appareil.
+//! - **Pas de CORS** : une page d'un autre site ne peut pas piloter l'API.
 //!
 //! Le traitement ([`Api::handle`]) est séparé du transport HTTP : il se teste
 //! sans réseau.
 
+mod assets;
+pub mod certs;
+mod http;
 mod routes;
 
-use std::io::Read;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use adzero_compatibility::Matrix;
 use adzero_core::time::now;
@@ -36,8 +44,25 @@ use sha2::{Digest, Sha256};
 
 /// Préférence qui garde l'empreinte du jeton.
 const TOKEN_SETTING: &str = "api.token_sha256";
+/// Préférence qui garde le code d'appairage en cours.
+const PAIRING_SETTING: &str = "api.pairing";
+/// Durée de validité d'un code d'appairage (secondes).
+const PAIRING_LIFETIME: i64 = 600;
+/// Essais permis par code d'appairage.
+const PAIRING_ATTEMPTS: u32 = 5;
+/// Caractères des codes : sans I, O, 0 ni 1, qui se confondent.
+const PAIRING_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /// Taille maximale d'un corps de requête.
-const MAX_BODY: usize = 64 * 1024;
+pub(crate) const MAX_BODY: usize = 64 * 1024;
+
+/// Qui appelle l'API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// Le jeton principal (`adzero api token`).
+    Main,
+    /// Un appareil appairé.
+    Client(i64),
+}
 
 /// Une requête, indépendante du transport.
 #[derive(Debug, Clone, Copy)]
@@ -132,31 +157,46 @@ impl Api {
 
     /// Traite une requête à la date `now`.
     pub fn handle(&mut self, request: &Request<'_>, now: i64) -> Response {
-        if request.method == "GET" && request.path == "/api/v1/health" {
-            return Response::ok(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }));
+        match (request.method, request.path.trim_end_matches('/')) {
+            ("GET", "/api/v1/health") => {
+                return Response::ok(json!({ "status": "ok", "version": env!("CARGO_PKG_VERSION") }));
+            }
+            ("POST", "/api/v1/pair") => return routes::pair(self, request.body, now),
+            _ => {}
         }
-        match self.authorized(request.authorization) {
-            Ok(true) => {}
-            Ok(false) => return Response::error(401, "jeton absent ou invalide"),
+        let caller = match self.caller(request.authorization, now) {
+            Ok(Some(caller)) => caller,
+            Ok(None) => return Response::error(401, "jeton absent ou invalide"),
             Err(response) => return response,
-        }
-        routes::route(self, request, now)
+        };
+        routes::route(self, request, now, caller)
     }
 
-    fn authorized(&self, authorization: Option<&str>) -> Result<bool, Response> {
-        let Some(expected) = self.store.setting(TOKEN_SETTING)? else {
+    fn caller(&self, authorization: Option<&str>, now: i64) -> Result<Option<Caller>, Response> {
+        let expected = self.store.setting(TOKEN_SETTING)?;
+        let token = authorization
+            .and_then(|a| a.strip_prefix("Bearer "))
+            .map(str::trim);
+        if let Some(token) = token.filter(|t| !t.is_empty()) {
+            let hash = sha256_hex(token.as_bytes());
+            if expected
+                .as_ref()
+                .is_some_and(|e| constant_time_eq(hash.as_bytes(), e.as_bytes()))
+            {
+                return Ok(Some(Caller::Main));
+            }
+            if let Some(id) = self.store.api_client_seen(&hash, now)? {
+                return Ok(Some(Caller::Client(id)));
+            }
+        }
+        if expected.is_none() && self.store.api_clients()?.is_empty() {
             return Err(Response::error(
                 503,
-                "API non configurée : créer un jeton avec `adzero api token`",
+                "API non configurée : créer un jeton avec `adzero api token` \
+                 ou appairer un appareil avec `adzero api pair`",
             ));
-        };
-        let Some(token) = authorization.and_then(|a| a.strip_prefix("Bearer ")) else {
-            return Ok(false);
-        };
-        Ok(constant_time_eq(
-            sha256_hex(token.trim().as_bytes()).as_bytes(),
-            expected.as_bytes(),
-        ))
+        }
+        Ok(None)
     }
 }
 
@@ -169,20 +209,111 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-/// Crée un nouveau jeton (le précédent cesse de fonctionner) et le renvoie.
-/// Seule son empreinte est gardée : il ne pourra pas être réaffiché.
-pub fn new_token(store: &Store) -> Result<String, StoreError> {
-    let mut bytes = [0u8; 32];
+fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0u8; N];
     #[allow(clippy::expect_used)]
     getrandom::fill(&mut bytes).expect("la source aléatoire du système est indisponible");
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    bytes
+}
+
+/// Un jeton aléatoire de 256 bits, en hexadécimal.
+pub(crate) fn random_token() -> String {
+    random_bytes::<32>().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Crée un nouveau jeton principal (le précédent cesse de fonctionner) et le
+/// renvoie. Seule son empreinte est gardée : il ne pourra pas être réaffiché.
+pub fn new_token(store: &Store) -> Result<String, StoreError> {
+    let token = random_token();
     store.set_setting(TOKEN_SETTING, &sha256_hex(token.as_bytes()))?;
     Ok(token)
 }
 
-/// Vrai si l'API a un jeton.
+/// L'empreinte d'un jeton, telle que la base la garde.
+pub(crate) fn token_hash(token: &str) -> String {
+    sha256_hex(token.as_bytes())
+}
+
+/// Vrai si l'API a un jeton principal ou un appareil appairé.
 pub fn has_token(store: &Store) -> Result<bool, StoreError> {
-    Ok(store.setting(TOKEN_SETTING)?.is_some())
+    Ok(store.setting(TOKEN_SETTING)?.is_some() || !store.api_clients()?.is_empty())
+}
+
+/// Un code d'appairage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingCode {
+    /// Le code, en deux groupes de 4 (« K7QX-M2PA »).
+    pub code: String,
+    /// Fin de validité.
+    pub expires_at: i64,
+}
+
+/// Crée un code d'appairage, valable 10 minutes et une fois ; il remplace le
+/// code précédent. Seule son empreinte est gardée.
+pub fn new_pairing_code(store: &Store, now: i64) -> Result<PairingCode, StoreError> {
+    let code: String = random_bytes::<8>()
+        .iter()
+        .map(|b| char::from(PAIRING_ALPHABET[usize::from(b & 31)]))
+        .collect();
+    let expires_at = now + PAIRING_LIFETIME;
+    store.set_setting(
+        PAIRING_SETTING,
+        &format!("{}:{expires_at}:{PAIRING_ATTEMPTS}", sha256_hex(code.as_bytes())),
+    )?;
+    Ok(PairingCode {
+        code: format!("{}-{}", &code[..4], &code[4..]),
+        expires_at,
+    })
+}
+
+/// Consomme le code d'appairage `code` s'il est bon. Un essai manqué en
+/// retire un ; le code disparaît après 5 essais, à son expiration ou à son
+/// premier usage.
+pub(crate) fn redeem_pairing_code(store: &Store, code: &str, now: i64) -> Result<bool, StoreError> {
+    let Some(state) = store.setting(PAIRING_SETTING)? else {
+        return Ok(false);
+    };
+    let mut parts = state.split(':');
+    let (Some(hash), Some(Ok(expires_at)), Some(Ok(attempts))) = (
+        parts.next(),
+        parts.next().map(str::parse::<i64>),
+        parts.next().map(str::parse::<u32>),
+    ) else {
+        store.remove_setting(PAIRING_SETTING)?;
+        return Ok(false);
+    };
+    if expires_at <= now || attempts == 0 {
+        store.remove_setting(PAIRING_SETTING)?;
+        return Ok(false);
+    }
+    let code: String = code
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if constant_time_eq(sha256_hex(code.as_bytes()).as_bytes(), hash.as_bytes()) {
+        store.remove_setting(PAIRING_SETTING)?;
+        return Ok(true);
+    }
+    if attempts <= 1 {
+        store.remove_setting(PAIRING_SETTING)?;
+    } else {
+        store.set_setting(PAIRING_SETTING, &format!("{hash}:{expires_at}:{}", attempts - 1))?;
+    }
+    Ok(false)
+}
+
+/// Le centre de contrôle, tel qu'il est publié sur le réseau local.
+#[derive(Debug, Clone)]
+pub struct ControlInfo {
+    /// L'adresse du centre de contrôle (`https://192.168.1.10:8443`).
+    pub origin: String,
+    /// La page d'installation, en clair (`http://192.168.1.10:8443/`).
+    pub setup: String,
+    /// Le nom de l'autorité de la passerelle.
+    pub authority: String,
+    /// L'empreinte SHA-256 de son certificat, comme iOS l'affiche.
+    pub fingerprint: String,
 }
 
 /// L'API en marche.
@@ -190,12 +321,18 @@ pub struct ApiServer {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     thread: JoinHandle<()>,
+    control: Option<ControlInfo>,
 }
 
 impl ApiServer {
     /// L'adresse effective.
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Le centre de contrôle, pour un serveur démarré par [`serve_control`].
+    pub fn control(&self) -> Option<&ControlInfo> {
+        self.control.as_ref()
     }
 
     /// Arrête l'API.
@@ -205,83 +342,208 @@ impl ApiServer {
     }
 }
 
-/// Démarre l'API sur `listen` (adresse locale seulement), avec sa propre
-/// connexion à la base `db`.
-pub fn serve(listen: SocketAddr, db: &Path) -> Result<ApiServer, Box<dyn std::error::Error + Send + Sync>> {
-    if !listen.ip().is_loopback() {
-        return Err(format!(
-            "l'API n'écoute que sur une adresse locale (127.0.0.1 ou ::1), pas {listen} : \
-             l'accès chiffré depuis le réseau viendra avec le Control Center"
-        )
-        .into());
-    }
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+fn open_api(db: &Path) -> Result<Api, BoxError> {
     let db: PathBuf = db.to_owned();
     let store = Store::open(&db)?;
     let lists = ListDir::beside(&db).ok();
-    let mut api = Api::new(store, Matrix::builtin(), lists)?;
-    let server = tiny_http::Server::http(listen)?;
-    let addr = server
-        .server_addr()
-        .to_ip()
-        .ok_or("adresse d'écoute inattendue")?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let flag = stop.clone();
-    let thread = thread::Builder::new()
-        .name("adzero-api".to_owned())
-        .spawn(move || {
-            while !flag.load(Ordering::Relaxed) {
-                match server.recv_timeout(Duration::from_millis(200)) {
-                    Ok(Some(request)) => respond(&mut api, request),
-                    Ok(None) => {}
-                    Err(_) => thread::sleep(Duration::from_millis(50)),
-                }
-            }
-        })?;
-    Ok(ApiServer { addr, stop, thread })
+    Ok(Api::new(store, Matrix::builtin(), lists)?)
 }
 
-fn respond(api: &mut Api, mut request: tiny_http::Request) {
-    let url = request.url().to_owned();
-    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-    let method = request.method().as_str().to_owned();
-    let authorization = request
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv("Authorization"))
-        .map(|h| h.value.as_str().to_owned());
-    let response = if request.body_length().is_some_and(|n| n > MAX_BODY) {
-        Response::error(413, "corps de requête trop grand")
-    } else {
-        let mut body = Vec::new();
-        match request
-            .as_reader()
-            .take(MAX_BODY as u64 + 1)
-            .read_to_end(&mut body)
-        {
-            Ok(_) if body.len() > MAX_BODY => Response::error(413, "corps de requête trop grand"),
-            Ok(_) => api.handle(
-                &Request {
-                    method: &method,
-                    path,
-                    query,
-                    authorization: authorization.as_deref(),
-                    body: &body,
-                },
-                now(),
-            ),
-            Err(_) => Response::error(400, "corps de requête illisible"),
-        }
+fn start(
+    listener: TcpListener,
+    shared: http::Shared,
+    control: Option<ControlInfo>,
+) -> Result<ApiServer, BoxError> {
+    listener.set_nonblocking(true)?;
+    let addr = listener.local_addr()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let shared = Arc::new(shared);
+    let thread = thread::Builder::new()
+        .name("adzero-api".to_owned())
+        .spawn(move || http::accept_loop(listener, shared, flag))?;
+    Ok(ApiServer {
+        addr,
+        stop,
+        thread,
+        control,
+    })
+}
+
+/// Démarre l'API sur `listen` (adresse locale seulement), avec sa propre
+/// connexion à la base `db`. Le centre de contrôle y est aussi servi, en
+/// HTTP : `http://127.0.0.1:<port>/` est un contexte sûr pour le navigateur
+/// de la machine (ou un tunnel SSH).
+pub fn serve(listen: SocketAddr, db: &Path) -> Result<ApiServer, BoxError> {
+    if !listen.ip().is_loopback() {
+        return Err(format!(
+            "l'API n'écoute que sur une adresse locale (127.0.0.1 ou ::1), pas {listen} : \
+             pour le réseau local, utiliser le centre de contrôle chiffré (--control)"
+        )
+        .into());
+    }
+    let shared = http::Shared {
+        api: Mutex::new(open_api(db)?),
+        assets: assets::Assets::new(),
+        tls: None,
+        origin: None,
     };
-    let bytes = serde_json::to_vec(&response.body).unwrap_or_default();
-    let mut http = tiny_http::Response::from_data(bytes).with_status_code(response.status);
-    for (name, value) in [
-        ("Content-Type", "application/json; charset=utf-8"),
-        ("Cache-Control", "no-store"),
-        ("X-Content-Type-Options", "nosniff"),
-    ] {
-        if let Ok(header) = tiny_http::Header::from_bytes(name, value) {
-            http = http.with_header(header);
+    start(TcpListener::bind(listen)?, shared, None)
+}
+
+/// Démarre le centre de contrôle sur `listen`, une adresse privée du réseau
+/// local de la passerelle (`192.168.1.10:8443`) : HTTPS pour le centre et
+/// l'API ; en clair, la seule page d'installation. L'autorité est gardée
+/// dans `dir` (créée au premier démarrage).
+pub fn serve_control(listen: SocketAddr, db: &Path, dir: &Path) -> Result<ApiServer, BoxError> {
+    serve_control_at(listen, listen.ip(), db, dir)
+}
+
+/// Comme [`serve_control`], mais écoute sur `bind` en publiant l'adresse
+/// `published` (certificat, liens) : `bind` est `published` ou une adresse
+/// locale (tests, redirection de port locale).
+#[doc(hidden)]
+pub fn serve_control_at(
+    bind: SocketAddr,
+    published: IpAddr,
+    db: &Path,
+    dir: &Path,
+) -> Result<ApiServer, BoxError> {
+    if !certs::is_local_network(published) {
+        return Err(format!(
+            "le centre de contrôle écoute sur une adresse privée du réseau local \
+             (192.168.x.x, 10.x.x.x, 172.16-31.x.x, fd00::/8...), pas {bind}"
+        )
+        .into());
+    }
+    if bind.ip() != published && !bind.ip().is_loopback() {
+        return Err(format!("adresse d'écoute {bind} différente de l'adresse publiée {published}").into());
+    }
+    let authority = certs::Authority::load_or_create(dir, now())?;
+    let listener = TcpListener::bind(bind)?;
+    let addr = SocketAddr::new(published, listener.local_addr()?.port());
+    let host = local_hostname();
+    let info = ControlInfo {
+        origin: format!("https://{addr}"),
+        setup: format!("http://{addr}/"),
+        authority: authority.common_name(),
+        fingerprint: authority.fingerprint(),
+    };
+    let shared = http::Shared {
+        api: Mutex::new(open_api(db)?),
+        assets: assets::Assets::new(),
+        tls: Some(http::Tls::new(authority, published, host)?),
+        origin: Some(info.origin.clone()),
+    };
+    start(listener, shared, Some(info))
+}
+
+/// `<nom de la machine>.local`, si le nom s'y prête.
+fn local_hostname() -> Option<String> {
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+        .ok()?;
+    let name = name.trim().to_ascii_lowercase();
+    let valid = (1..=63).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-');
+    valid.then(|| format!("{name}.local"))
+}
+
+/// Répond à une requête reçue.
+pub(crate) fn serve_request(
+    shared: &http::Shared,
+    scheme: http::Scheme,
+    incoming: &http::Incoming,
+) -> http::Outgoing {
+    use http::{Outgoing, Scheme};
+
+    let (path, query) = incoming.target.split_once('?').unwrap_or((&incoming.target, ""));
+    let origin = shared.origin.as_deref().unwrap_or_default();
+    if path == "/api" || path.starts_with("/api/") {
+        if scheme == Scheme::Setup {
+            return Outgoing::json(&Response::error(
+                403,
+                format!("l'API ne répond qu'en HTTPS : {origin}{path}"),
+            ));
+        }
+        let mut api = shared.api.lock().unwrap_or_else(PoisonError::into_inner);
+        let response = api.handle(&http::api_request(incoming, path, query), now());
+        return Outgoing::json(&response);
+    }
+    if !matches!(incoming.method.as_str(), "GET" | "HEAD") {
+        return Outgoing::json(&Response::error(
+            405,
+            "seules les lectures (GET) sont permises ici",
+        ))
+        .header("Allow", "GET, HEAD");
+    }
+    if let Some(tls) = &shared.tls {
+        let authority = tls.authority();
+        let setup_page = matches!(path, "/setup" | "/installer") || (scheme == Scheme::Setup && path == "/");
+        if setup_page {
+            let page = assets::SETUP
+                .replace("{{NAME}}", &html_escape(&authority.common_name()))
+                .replace("{{FINGERPRINT}}", &html_escape(&authority.fingerprint()))
+                .replace("{{URL}}", &html_escape(&format!("{origin}/")))
+                .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"));
+            return Outgoing::new(200, "text/html; charset=utf-8", page.into_bytes())
+                .header("Cache-Control", "no-store")
+                .header("Content-Security-Policy", assets::CSP)
+                .header("X-Frame-Options", "DENY");
+        }
+        match path {
+            "/adzero.mobileconfig" => {
+                let url = format!("{origin}/");
+                let profile = authority.mobileconfig(Some((&url, shared.assets.touch_icon())));
+                return Outgoing::new(200, "application/x-apple-aspen-config", profile.into_bytes())
+                    .header(
+                        "Content-Disposition",
+                        "attachment; filename=\"adzero.mobileconfig\"",
+                    )
+                    .header("Cache-Control", "no-store");
+            }
+            "/adzero-ca.crt" => {
+                return Outgoing::new(200, "application/x-x509-ca-cert", authority.der().to_vec())
+                    .header("Content-Disposition", "attachment; filename=\"adzero-ca.crt\"")
+                    .header("Cache-Control", "no-store");
+            }
+            "/adzero-ca.pem" => {
+                return Outgoing::new(200, "application/x-pem-file", authority.pem().as_bytes().to_vec())
+                    .header("Content-Disposition", "attachment; filename=\"adzero-ca.pem\"")
+                    .header("Cache-Control", "no-store");
+            }
+            _ => {}
         }
     }
-    let _ = request.respond(http);
+    match shared.assets.get(path) {
+        // En clair, seulement ce qu'il faut à la page d'installation.
+        Some(asset) if scheme == Scheme::Setup && (assets::Assets::is_html(asset) || path == "/sw.js") => {
+            redirect(origin, &incoming.target)
+        }
+        Some(asset) => http::asset(asset, assets::Assets::is_html(asset).then_some(assets::CSP)),
+        None if scheme == Scheme::Setup => redirect(origin, &incoming.target),
+        None => Outgoing::new(
+            404,
+            "text/plain; charset=utf-8",
+            "Page introuvable.\n".as_bytes().to_vec(),
+        )
+        .header("Cache-Control", "no-store"),
+    }
+}
+
+fn redirect(origin: &str, target: &str) -> http::Outgoing {
+    http::Outgoing::new(308, "text/plain; charset=utf-8", b"HTTPS\n".to_vec())
+        .header("Location", format!("{origin}{target}"))
+        .header("Cache-Control", "no-store")
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }

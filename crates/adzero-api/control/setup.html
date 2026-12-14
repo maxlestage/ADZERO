@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Installer le centre de contrôle ADZERO</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="setup paired-out">
+<main>
+  <h1>Installer le centre de contrôle</h1>
+  <p class="muted">Une seule fois par appareil. Ensuite, ADZERO s'ouvre comme une appli, en connexion chiffrée, même hors ligne.</p>
+
+  <ol class="steps">
+    <li>
+      <h2>Télécharger le profil</h2>
+      <p>Sur iPhone ou iPad, dans <strong>Safari</strong> :</p>
+      <a class="button" href="adzero.mobileconfig">Télécharger le profil ADZERO</a>
+      <p class="muted">Touche <strong>Autoriser</strong>. Le profil installe l'autorité de ta passerelle et ajoute l'icône ADZERO sur l'écran d'accueil.</p>
+    </li>
+    <li>
+      <h2>Installer le profil</h2>
+      <p>Ouvre <strong>Réglages</strong> → <strong>Profil téléchargé</strong> → <strong>Installer</strong>.</p>
+      <p class="muted">iOS l'indique « non signé » : c'est normal, il est créé par ta passerelle, pas par une entreprise. Avant d'installer, vérifie l'empreinte SHA-256 du certificat (Plus de détails → certificat) ; elle doit être exactement :</p>
+      <p class="fingerprint">{{FINGERPRINT}}</p>
+    </li>
+    <li>
+      <h2>Activer la confiance</h2>
+      <p><strong>Réglages</strong> → <strong>Général</strong> → <strong>Informations</strong> → <strong>Réglages des certificats</strong> (tout en bas) → active <strong>{{NAME}}</strong>.</p>
+    </li>
+    <li>
+      <h2>Ouvrir et appairer</h2>
+      <p>Touche l'icône <strong>ADZERO</strong> sur l'écran d'accueil (ou ouvre <a href="{{URL}}">{{URL}}</a>). Sur la passerelle, lance <code>adzero api pair</code> et saisis le code.</p>
+    </li>
+  </ol>
+
+  <h3 class="section-title">Ce que fait ce profil, et ce qu'il ne fait pas</h3>
+  <div class="card">
+    <p>L'autorité installée ne peut garantir <strong>que des adresses de ton réseau local</strong> (192.168.x.x, 10.x.x.x, 172.16 à 31.x.x, fd00::/8, noms en .local) : elle ne peut pas se faire passer pour un site d'Internet, même si sa clé était volée. Elle ne lit pas ton trafic et ne gère pas ton appareil.</p>
+    <p class="muted">Pour la retirer : Réglages → Général → VPN et gestion de l'appareil → ADZERO → Supprimer le profil.</p>
+  </div>
+
+  <h3 class="section-title">Autres appareils</h3>
+  <div class="card">
+    <p>Mac, Android, Windows : installe le certificat <a href="adzero-ca.crt">adzero-ca.crt</a> comme autorité de confiance (sur Mac, double-clic puis « Toujours approuver »), puis ouvre <a href="{{URL}}">{{URL}}</a>.</p>
+  </div>
+  <p class="note">ADZERO {{VERSION}} · page d'installation servie en clair par ta passerelle ; le centre de contrôle, lui, n'est servi qu'en HTTPS.</p>
+</main>
+</body>
+</html>

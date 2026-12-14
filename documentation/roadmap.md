@@ -9,10 +9,10 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | **Livrée (0.2.0, mises à jour des listes en 0.3.0)** |
 | 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0) ; mesures sur le matériel de référence à faire |
 | 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | Moteur lié à Kotlin (0.6.0), application `VpnService` (0.7.0) ; essais sur appareils réels à faire |
-| 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | Moteur lié à Swift, XCFramework iOS (0.6.0) ; Network Extension et tvOS à faire |
+| 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | Moteur lié à Swift, XCFramework iOS (0.6.0), application iOS et iPadOS avec Network Extension (0.8.0) ; essais sur appareils réels et tvOS à faire |
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
 | 7. ADZERO AI | Modèles locaux, réduction des faux positifs | À faire |
-| 8. ADZERO CONTROL CENTER | Tableau de bord, gestion centralisée, synchronisation | À faire |
+| 8. ADZERO CONTROL CENTER | Tableau de bord, gestion centralisée, synchronisation | Centre de contrôle web installable, HTTPS sur le réseau local, appareils appairés (0.8.0) ; synchronisation avec les applications à faire |
 | 9. ADZERO SECURITY | Audit, mises à jour signées, charge, stabilité 72 h | À faire |
 | 10. ADZERO RELEASE | Documentation, publication, abonnements, assistance | À faire |
 
@@ -30,7 +30,8 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | `adzero-update` | 0.3.0 | Mise à jour des listes : téléchargement, validation, installation atomique, retour arrière |
 | `adzero-ffi` | 0.6.0 | Le moteur pour Kotlin et Swift (UniFFI), bibliothèques Android et XCFramework ([guide](ffi.md)) |
 | `apps/android` | 0.7.0 | Application Android et Android TV : VPN local DNS seul, VPN permanent ([guide](../apps/android/README.md)) |
-| `adzero-api` | 0.4.0 | API HTTP/JSON locale, authentifiée par jeton ([référence](api.md)) |
+| `adzero-api` | 0.4.0 | API HTTP/JSON locale, authentifiée par jeton ([référence](api.md)) ; centre de contrôle HTTPS et appairage depuis 0.8.0 |
+| `apps/ios` | 0.8.0 | Application iOS et iPadOS : Network Extension DNS seul, toujours active ([guide](../apps/ios/README.md)) |
 
 ## Mesures (objectifs du §11)
 

@@ -76,8 +76,12 @@ jobs:
           set -x
           sudo dpkg -i target/deb/adzero_*_amd64.deb
           echo "0.0.0.0 ads.example.com" | sudo tee /etc/adzero/ci-ads.txt
+          # Adresse privée du runner, pour le centre de contrôle HTTPS.
+          lan=$(hostname -I | tr ' ' '\n' | grep -E '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1)
+          [ -n "$lan" ]
           printf '%s\n' ADZERO_UPSTREAM=127.0.0.53 ADZERO_LISTEN=127.0.0.1:5300 \
-            ADZERO_ADS=/etc/adzero/ci-ads.txt ADZERO_API=127.0.0.1:8053 | sudo tee -a /etc/adzero/adzero.env
+            ADZERO_ADS=/etc/adzero/ci-ads.txt ADZERO_API=127.0.0.1:8053 \
+            ADZERO_CONTROL="$lan" | sudo tee -a /etc/adzero/adzero.env
           token=$(sudo -u adzero adzero api token)
           sudo systemctl start adzero
           sleep 3
@@ -87,6 +91,21 @@ jobs:
           q github.com | grep '^0 [0-9]'
           curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:8053/api/v1/status
           [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8053/api/v1/status)" = 401 ]
+          # Centre de contrôle : autorité téléchargée en clair, puis HTTPS
+          # vérifié par curl (OpenSSL, contrainte de noms comprise).
+          curl -fsS -o ca.der "http://$lan:8443/adzero-ca.crt"
+          openssl x509 -inform der -in ca.der -out ca.pem
+          openssl x509 -in ca.pem -noout -text | grep -A3 'Name Constraints: critical'
+          curl -fsS -o /dev/null "http://$lan:8443/adzero.mobileconfig"
+          curl -fsS --cacert ca.pem "https://$lan:8443/api/v1/health" | grep '"ok"'
+          curl -fsS --cacert ca.pem "https://$lan:8443/" | grep -q 'manifest.webmanifest'
+          [ "$(curl -s -o /dev/null -w '%{http_code}' "http://$lan:8443/api/v1/health")" = 403 ]
+          code=$(sudo -u adzero adzero api pair)
+          client=$(curl -fsS --cacert ca.pem -H 'Content-Type: application/json' \
+            -d "{\"code\":\"$code\",\"name\":\"CI\"}" "https://$lan:8443/api/v1/pair")
+          ctoken=$(echo "$client" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          curl -fsS --cacert ca.pem -H "Authorization: Bearer $ctoken" "https://$lan:8443/api/v1/clients" | grep CI
+          sudo -u adzero adzero api clients | grep CI
           systemd-analyze security adzero.service | tail -1
           sudo systemctl stop adzero
           sudo journalctl -u adzero --no-pager | tee journal.txt
@@ -116,6 +135,28 @@ jobs:
           npx playwright install --with-deps chromium
       # Installable, hors ligne, mise à jour, iPhone, aucune requête extérieure.
       - run: node site/test.js dist
+        env:
+          NODE_PATH: ${{ runner.temp }}/node_modules
+
+  control:
+    name: Centre de contrôle (vraie passerelle, Chromium au format iPhone)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p adzero-cli
+      - name: Playwright et Chromium
+        run: |
+          cd "$RUNNER_TEMP"
+          npm install --no-save --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+      # Appairage, état, pause, blocages réels, faux positif, appareils, liste
+      # blanche, installable, hors ligne, déconnexion, aucune requête extérieure.
+      - run: node crates/adzero-api/tests/control-ui.js target/debug/adzero
         env:
           NODE_PATH: ${{ runner.temp }}/node_modules
 

@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>ADZERO — centre de contrôle</title>
+<meta name="description" content="Le centre de contrôle de ta passerelle ADZERO : protection, pause, historique, appareils, liste blanche, listes.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f2f4f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ADZERO">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-startup-image" href="icons/splash-1320x2868.png" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1206x2622.png" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1290x2796.png" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1179x2556.png" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1284x2778.png" media="(device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1170x2532.png" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1125x2436.png" media="(device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1242x2688.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-828x1792.png" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1242x2208.png" media="(device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-750x1334.png" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-2048x2732.png" media="(device-width: 1024px) and (device-height: 1366px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1668x2388.png" media="(device-width: 834px) and (device-height: 1194px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1640x2360.png" media="(device-width: 820px) and (device-height: 1180px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1620x2160.png" media="(device-width: 810px) and (device-height: 1080px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="apple-touch-startup-image" href="icons/splash-1488x2266.png" media="(device-width: 744px) and (device-height: 1133px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait)">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <h1 id="title" tabindex="-1">Accueil</h1>
+    <button class="icon-button" id="refresh" type="button" aria-label="Actualiser" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>
+    </button>
+  </div>
+  <p class="banner" id="update" role="status" hidden>Une nouvelle version est prête. <button type="button" id="reload">Recharger</button></p>
+  <p class="banner warn" id="offline" role="status" hidden>Passerelle injoignable : <span id="offline-detail">données enregistrées</span>.</p>
+</header>
+
+<main id="main">
+  <section id="view-pair" class="view" hidden aria-labelledby="pair-title">
+    <div class="hero">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><path class="logo-shield" d="M24 2l18 7v13c0 12-8 20-18 24C14 42 6 34 6 22V9z"/><path class="logo-mark" d="M24 13c5 0 7 5 7 10s-2 10-7 10-7-5-7-10 2-10 7-10zM18 31l12-16"/></svg>
+      <h2 id="pair-title">Appairer cet appareil</h2>
+      <p>Sur la passerelle, lance <code>adzero api pair</code> (ou, depuis un appareil déjà appairé : Appareils → Appairer un autre appareil). Saisis ici le code affiché ; il vaut 10 minutes.</p>
+    </div>
+    <form id="pair-form" class="card form" autocomplete="off">
+      <label>Code d'appairage
+        <input id="pair-code" name="code" inputmode="text" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9" placeholder="K7QX-M2PA" required pattern="[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}">
+      </label>
+      <label>Nom de cet appareil
+        <input id="pair-name" name="name" maxlength="64" required placeholder="iPhone de Camille">
+      </label>
+      <button class="primary" type="submit">Appairer</button>
+      <p class="error" id="pair-error" role="alert" hidden></p>
+    </form>
+    <p class="note" id="install-hint" hidden>Pour l'avoir comme une appli : dans Safari, touche <strong>Partager</strong> puis <strong>Sur l'écran d'accueil</strong>, et appaire depuis l'icône ADZERO.</p>
+  </section>
+
+  <section id="view-home" class="view" hidden aria-label="Accueil">
+    <div class="card status" id="status">
+      <div class="status-head">
+        <span class="dot" id="status-dot" aria-hidden="true"></span>
+        <div>
+          <h2 id="status-title">Protection…</h2>
+          <p id="status-detail" class="muted"></p>
+        </div>
+      </div>
+      <div class="pause-row" id="pause-buttons" role="group" aria-label="Mettre en pause">
+        <button type="button" data-pause="15">15 min</button>
+        <button type="button" data-pause="60">1 h</button>
+        <button type="button" data-pause="240">4 h</button>
+        <button type="button" data-pause="1440">24 h</button>
+      </div>
+      <button type="button" class="primary" id="resume" hidden>Reprendre la protection</button>
+    </div>
+    <h3 class="section-title">Depuis le début</h3>
+    <dl class="stats" id="stats"></dl>
+    <h3 class="section-title">Derniers blocages</h3>
+    <ul class="list" id="recent"></ul>
+    <p class="note">ADZERO bloque les domaines publicitaires et traqueurs connus au niveau du réseau. Il ne coupe pas les publicités insérées dans les vidéos et ne contourne aucune protection.</p>
+  </section>
+
+  <section id="view-history" class="view" hidden aria-label="Historique">
+    <p class="note">Un site ne marche plus ? Touche <strong>Débloquer</strong> sur la ligne : le domaine passe sur la liste blanche.</p>
+    <ul class="list" id="history"></ul>
+    <button type="button" class="secondary wide" id="history-more" hidden>Afficher plus</button>
+  </section>
+
+  <section id="view-devices" class="view" hidden aria-label="Appareils">
+    <h3 class="section-title">Appareils du réseau</h3>
+    <ul class="list" id="devices"></ul>
+    <details class="card form-card">
+      <summary>Ajouter un appareil</summary>
+      <form id="device-form" class="form" autocomplete="off">
+        <label>Nom <input name="name" maxlength="64" required placeholder="Télé du salon"></label>
+        <label>Type
+          <select name="kind">
+            <option value="apple-tv">Apple TV</option>
+            <option value="android-tv">Android TV</option>
+            <option value="google-tv">Google TV</option>
+            <option value="tizen">Smart TV Tizen (Samsung)</option>
+            <option value="webos">Smart TV webOS (LG)</option>
+            <option value="iphone">iPhone</option>
+            <option value="ipad">iPad</option>
+            <option value="other" selected>Autre appareil</option>
+          </select>
+        </label>
+        <label>Adresse IP (facultatif) <input name="address" inputmode="decimal" autocorrect="off" spellcheck="false" placeholder="192.168.1.42"></label>
+        <button class="primary" type="submit">Ajouter</button>
+      </form>
+    </details>
+    <h3 class="section-title">Accès au centre de contrôle</h3>
+    <ul class="list" id="clients"></ul>
+    <button type="button" class="secondary wide" id="new-code">Appairer un autre appareil</button>
+    <div class="card code-card" id="code-card" hidden>
+      <p>Code à saisir sur l'autre appareil :</p>
+      <p class="code" id="code"></p>
+      <p class="muted" id="code-expiry"></p>
+    </div>
+  </section>
+
+  <section id="view-settings" class="view" hidden aria-label="Réglages">
+    <h3 class="section-title">Liste blanche</h3>
+    <form id="allow-form" class="inline-form" autocomplete="off">
+      <label class="sr-only" for="allow-domain">Domaine à autoriser</label>
+      <input id="allow-domain" name="domain" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="exemple.fr" required>
+      <button class="primary" type="submit">Autoriser</button>
+    </form>
+    <ul class="list" id="allowlist"></ul>
+    <h3 class="section-title">Plateformes autorisées</h3>
+    <p class="note">Une plateforme autorisée n'est jamais filtrée, sur aucun appareil.</p>
+    <ul class="list" id="platforms"></ul>
+    <h3 class="section-title">Listes de filtrage</h3>
+    <ul class="list" id="lists"></ul>
+    <h3 class="section-title">Journal de sécurité</h3>
+    <ul class="list" id="events"></ul>
+    <h3 class="section-title">À propos</h3>
+    <div class="card about">
+      <p>ADZERO <span id="version">{{VERSION}}</span> — centre de contrôle de ta passerelle.</p>
+      <p class="muted">Tout reste sur ton réseau : pas de compte, pas de nuage, aucune donnée de visionnage.</p>
+      <button type="button" class="danger wide" id="logout">Déconnecter cet appareil</button>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs" aria-label="Sections" hidden>
+  <button type="button" data-tab="home" aria-current="page">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 3v6c0 5.5-3.4 9.3-8 11-4.6-1.7-8-5.5-8-11V5z"/></svg><span>Accueil</span>
+  </button>
+  <button type="button" data-tab="history">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9z"/></svg><span>Historique</span>
+  </button>
+  <button type="button" data-tab="devices">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/></svg><span>Appareils</span>
+  </button>
+  <button type="button" data-tab="settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Réglages</span>
+  </button>
+</nav>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

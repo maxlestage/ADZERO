@@ -1,5 +1,45 @@
 # Journal des modifications
 
+## 0.8.0 — centre de contrôle HTTPS, application iOS, site en PWA
+
+- **Centre de contrôle** (`adzero serve --control 192.168.1.10`,
+  `ADZERO_CONTROL`) : application web installable servie par la passerelle,
+  pensée d'abord pour l'iPhone — état, pause, statistiques, derniers
+  blocages, historique et déblocage d'un domaine, appareils du réseau
+  (ajout, exclusion), accès au centre de contrôle, liste blanche,
+  plateformes, listes (mise à jour, retour arrière), journal de sécurité.
+  Service worker (lisible hors ligne avec les dernières données), manifeste,
+  écrans de démarrage iPhone et iPad, zones sûres, mode sombre, aucune
+  ressource extérieure, politique de contenu stricte.
+- **HTTPS sur le réseau local** : chaque passerelle crée son autorité de
+  certification, limitée par une contrainte de noms critique aux adresses
+  privées et aux noms `.local` et `.home.arpa`. Page d'installation en
+  clair sur le même port, avec l'empreinte à comparer ; profil iOS
+  (`adzero.mobileconfig`) qui installe l'autorité et l'icône de l'écran
+  d'accueil. Certificat du serveur de 90 jours, renouvelé en mémoire.
+  Seuls les appareils du réseau local sont servis.
+- **Appareils appairés** : `adzero api pair` crée un code de 8 caractères
+  (10 minutes, usage unique, 5 essais) échangé contre un jeton propre à
+  l'appareil ; `adzero api clients`, `adzero api revoke`,
+  `adzero api certificate`. API : `POST /pair`, `POST /pairing`,
+  `GET /clients`, `DELETE /clients/{id}`. Schéma de la base en version 4
+  (`api_clients`).
+- `adzero-api` : serveur HTTP/1.1 minimal (httparse, rustls) à la place de
+  tiny_http — corps de taille connue seulement, connexions persistantes
+  bornées, délais. Le centre de contrôle est aussi servi par l'API locale.
+- **Application iOS et iPadOS** (`apps/ios`, iOS 15+) : Network Extension
+  qui ne route que l'adresse DNS virtuelle, résolveurs du réseau suivis,
+  SERVFAIL si le résolveur se tait, « toujours active », listes revérifiées
+  chaque jour ; écran : état, pause, listes, détections, faux positifs,
+  domaines autorisés, licences, explication du VPN local.
+- **Site public en PWA** : installable, lisible hors ligne, mise à jour
+  proposée, explication de l'installation sur iPhone, bouton Partager,
+  carte de partage (Open Graph), écrans de démarrage iPhone et iPad.
+- CI : application iOS construite (simulateur et iPhone), `AdzeroKit`
+  testé ; site et centre de contrôle essayés dans Chromium (le second
+  contre une vraie passerelle) ; paquet Debian : centre de contrôle HTTPS
+  vérifié par curl avec l'autorité téléchargée, appairage.
+
 ## 0.7.0 — phase 4 : application Android
 
 - `apps/android` : application Android et Android TV (API 24+, ABI

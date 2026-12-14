@@ -92,3 +92,26 @@ par des tests de non-régression :
 11. **Aucune donnée de visionnage n'est stockée.** Une détection ne porte ni
    titre ni contenu ; un nom d'hôte n'est gardé que pour une requête
    publicitaire effectivement bloquée, afin de pouvoir corriger un faux positif.
+
+## D6. Centre de contrôle : HTTPS local, autorité de la passerelle
+
+Le centre de contrôle est une application web servie par la passerelle, pas
+un service en ligne : rien ne quitte le réseau de la maison (D1).
+
+- **HTTPS obligatoire sur le réseau.** Un navigateur n'installe une
+  application web et n'active son service worker que dans un contexte sûr ;
+  et un jeton ne doit pas circuler en clair sur le Wi-Fi. Le HTTP en clair
+  ne sert que la page d'installation, le profil et le certificat.
+- **Une autorité par passerelle, limitée au réseau local.** Pas d'autorité
+  publique possible pour une adresse privée. L'autorité créée par la
+  passerelle porte une contrainte de noms critique (adresses privées,
+  `.local`, `.home.arpa`) : installée sur un iPhone, elle ne peut rien
+  garantir d'autre, même volée. Les vérificateurs qui l'appliquent (rustls,
+  OpenSSL) sont testés par la CI.
+- **Un jeton par appareil, obtenu par un code court.** Saisir un jeton de
+  64 caractères sur un téléphone est impraticable ; un code de 8 caractères,
+  10 minutes, usage unique, 5 essais, l'est. Chaque appareil se révoque seul.
+- **Un serveur HTTP minimal plutôt qu'une pile asynchrone.** Quelques
+  dizaines de requêtes par minute au plus : un fil par connexion suffit.
+  Corps de taille connue seulement, pas de corps découpé : aucune
+  ambiguïté d'analyse possible.

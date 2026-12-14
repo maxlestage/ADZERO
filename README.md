@@ -5,11 +5,12 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phases 3 et 4 en cours, version 0.7.0.** Le moteur, les règles, le centre de
-> compatibilité, le stockage local, la passerelle DNS (`adzero serve`, service
-> systemd) et son API locale fonctionnent ; l'application Android et Android TV
-> est construite et testée hors appareil. Les applications Apple et la détection
-> audiovisuelle viendront dans les phases suivantes ([feuille de route](documentation/roadmap.md)).
+> **État : phases 3, 4, 5 et 8 en cours, version 0.8.0.** Le moteur, les règles,
+> le centre de compatibilité, le stockage local, la passerelle DNS
+> (`adzero serve`, service systemd), son API et son centre de contrôle HTTPS
+> fonctionnent ; les applications iOS/iPadOS et Android/Android TV sont
+> construites et testées hors appareil. La détection audiovisuelle viendra
+> dans les phases suivantes ([feuille de route](documentation/roadmap.md)).
 
 Site : [maxlestage.github.io/ADZERO](https://maxlestage.github.io/ADZERO/).
 
@@ -120,16 +121,28 @@ sources : [apps/gateway](apps/gateway/README.md).
 Une application protège l'appareil seul, sans passerelle, par un VPN local
 qui ne voit que les requêtes DNS : [apps/android](apps/android/README.md).
 
-## L'API locale
+## iPhone et iPad
+
+Une application protège l'appareil seul, par une Network Extension qui ne
+voit que les requêtes DNS : [apps/ios](apps/ios/README.md).
+
+## Le centre de contrôle
+
+Une application web installable, servie par la passerelle en HTTPS sur le
+réseau local, pensée d'abord pour l'iPhone : état, pause, statistiques,
+historique et déblocage, appareils, liste blanche, plateformes, listes.
 
 ```sh
-adzero api token                                 # affiché une seule fois
-adzero serve --upstream 192.168.1.1 --api 127.0.0.1:8053
-curl -H "Authorization: Bearer $JETON" http://127.0.0.1:8053/api/v1/status
+adzero serve --upstream 192.168.1.1 --control 192.168.1.10   # adresse de la passerelle
+# Sur l'iPhone, une fois : ouvrir http://192.168.1.10:8443/ dans Safari et suivre la page.
+adzero api pair                                              # code d'appairage (10 min)
 ```
 
-Locale seulement, jeton obligatoire, pas de CORS ; éteinte par défaut.
-Points d'accès : [documentation/api.md](documentation/api.md).
+La passerelle crée sa propre autorité de certification, limitée aux
+adresses du réseau local ; chaque appareil appairé a son jeton, révocable.
+L'API seule, en local : `adzero api token` puis
+`adzero serve ... --api 127.0.0.1:8053`. Sécurité et points d'accès :
+[documentation/api.md](documentation/api.md).
 
 La base est dans `~/.local/share/adzero/adzero.db` (ou `$ADZERO_DB`, ou
 `--db FICHIER`).

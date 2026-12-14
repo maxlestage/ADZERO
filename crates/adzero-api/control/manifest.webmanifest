@@ -1,0 +1,27 @@
+{
+  "id": "/",
+  "name": "ADZERO — centre de contrôle",
+  "short_name": "ADZERO",
+  "description": "Le centre de contrôle de ta passerelle ADZERO : protection, pause, historique, appareils, liste blanche, listes.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "/#home",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#1e3a5f",
+  "theme_color": "#1e3a5f",
+  "categories": ["utilities", "security"],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Historique des blocages", "short_name": "Historique", "url": "/#history", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Appareils", "short_name": "Appareils", "url": "/#devices", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Liste blanche et listes", "short_name": "Réglages", "url": "/#settings", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

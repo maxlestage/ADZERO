@@ -21,12 +21,14 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage, paquets IP/UDP du tunnel (`tunnel`) ; aucune entrée/sortie |
 | `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement) ; tests avec vraies sockets |
 | `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir` ; tests contre un serveur HTTP local |
-| `crates/adzero-api` | `Api::handle` (sans réseau, testable), `serve` (tiny_http, local seulement) ; référence dans `documentation/api.md` |
+| `crates/adzero-api` | `Api::handle` (sans réseau, testable) ; `http` (serveur HTTP/1.1 minimal, TLS rustls) ; `serve` (local) et `serve_control` (HTTPS, réseau local) ; `certs` (autorité limitée au réseau local, profil iOS) ; centre de contrôle dans `control/` (inclus dans le binaire) ; tests Rust et `tests/control-ui.js` (Playwright, vraie passerelle) ; référence dans `documentation/api.md` |
 | `crates/adzero-ffi` | `Engine` exporté par UniFFI ; tests Rust, Kotlin (`tests/run-kotlin.sh`) et Swift (`tests/run-swift.sh`) ; guide dans `documentation/ffi.md` |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
 | `apps/gateway` | service systemd, configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI |
 | `apps/android` | application Android et Android TV (`VpnService` DNS seul, Gradle, sans AndroidX) ; aucune décision en Kotlin |
-| `site/` | site public (HTML et CSS statiques, sans script ni ressource extérieure), publié sur GitHub Pages par `.github/workflows/pages.yml` ; `site/build.sh` le construit et le vérifie |
+| `apps/ios` | application iOS et iPadOS (Network Extension DNS seul) : projet XcodeGen (`generate.sh`), `AdzeroKit` (paquet Swift testé par `swift test`) ; aucune décision en Swift |
+| `site/` | site public en PWA (HTML, CSS, un script et un service worker, aucune ressource extérieure), publié sur GitHub Pages par `.github/workflows/pages.yml` ; `site/build.sh` le construit et le vérifie, `site/test.js` l'essaie dans Chromium |
+| `design/` | `render.js` : génère les icônes, écrans de démarrage, carte de partage et captures (Playwright) |
 | `licenses/` | mentions des composants tiers, générées par `licenses/generate.sh` (cargo-about) ; la CI vérifie qu'elles sont à jour |
 | `documentation/` | décisions verrouillées, feuille de route |
 
@@ -49,9 +51,12 @@ Tout ce que la CI exécute doit passer avant de terminer.
 - **Fail-open dans le réseau.** Ce qui n'est pas compris est transmis ; le
   chemin d'une réponse DNS n'attend jamais la base ni un verrou contesté.
   `tests/budget.rs` garde le budget de latence.
-- **API locale.** Écoute locale seulement, jeton obligatoire, pas de CORS :
-  ne pas assouplir avant le TLS du Control Center. Un nouveau point d'accès
-  est documenté dans `documentation/api.md`.
+- **API.** En clair seulement en local (`serve`) ; sur le réseau, HTTPS
+  seulement (`serve_control`), adresses privées seulement, autorité limitée
+  au réseau local par sa contrainte de noms. Jeton obligatoire (principal ou
+  par appareil appairé), pas de CORS, pas de script en ligne dans le centre
+  de contrôle (CSP). Ne pas assouplir. Un nouveau point d'accès est
+  documenté dans `documentation/api.md`.
 - **FFI.** Les noms exportés (types, méthodes, champs) sont l'interface des
   applications : en ajouter, ne pas les renommer. Pas de champ `message` dans
   une erreur exportée (conflit avec `Throwable.message` en Kotlin).

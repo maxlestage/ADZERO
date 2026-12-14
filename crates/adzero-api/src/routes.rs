@@ -6,13 +6,15 @@ use std::str::FromStr;
 use adzero_compatibility::Entry;
 use adzero_core::{Device, DeviceId, DeviceKind, Statistics};
 use adzero_rules::Domain;
-use adzero_storage::{DetectionRecord, ListSource};
+use adzero_storage::{ApiClient, DetectionRecord, ListSource};
 use adzero_update::{UpdateOutcome, rollback, update};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::{Api, Request, Response};
+use crate::{
+    Api, Caller, Request, Response, new_pairing_code, random_token, redeem_pairing_code, token_hash,
+};
 
 /// Nombre de détections renvoyées par défaut, et au plus.
 const DEFAULT_LIMIT: u32 = 50;
@@ -22,7 +24,7 @@ const MAX_PAUSE_MINUTES: u32 = 7 * 24 * 60;
 
 type Result<T> = std::result::Result<T, Response>;
 
-pub(crate) fn route(api: &mut Api, request: &Request<'_>, now: i64) -> Response {
+pub(crate) fn route(api: &mut Api, request: &Request<'_>, now: i64, caller: Caller) -> Response {
     let Some(rest) = request.path.strip_prefix("/api/v1/") else {
         return Response::error(404, "point d'accès inconnu");
     };
@@ -51,6 +53,9 @@ pub(crate) fn route(api: &mut Api, request: &Request<'_>, now: i64) -> Response 
         ("PUT", ["pause"]) => pause(api, request.body, now),
         ("DELETE", ["pause"]) => resume(api, now),
         ("GET", ["security-events"]) => security_events(api, request.query),
+        ("GET", ["clients"]) => clients(api, caller),
+        ("DELETE", ["clients", id]) => remove_client(api, id),
+        ("POST", ["pairing"]) => pairing(api, now),
         (_, path) if known(path) => Err(Response::error(405, format!("méthode {method} non permise ici"))),
         _ => Err(Response::error(404, "point d'accès inconnu")),
     };
@@ -63,6 +68,8 @@ fn known(path: &[&str]) -> bool {
         path,
         ["health" | "status" | "statistics" | "devices" | "detections" | "allowlist"]
             | ["platforms" | "compatibility" | "lists" | "pause" | "security-events"]
+            | ["clients" | "pairing" | "pair"]
+            | ["clients", _]
             | ["devices" | "allowlist", _]
             | ["detections", _, "false-positive"]
             | ["platforms", _, "allowlisted"]
@@ -493,4 +500,73 @@ fn pause(api: &Api, bytes: &[u8], now: i64) -> Result<Response> {
     }
     api.store.pause_until(now + i64::from(minutes) * 60)?;
     pause_state(api, now)
+}
+
+// ---- Appareils appairés ----------------------------------------------------
+
+fn client_json(c: &ApiClient, caller: Caller) -> Value {
+    json!({
+        "id": c.id.to_string(),
+        "name": c.name,
+        "created_at": c.created_at,
+        "last_seen": c.last_seen,
+        "current": caller == Caller::Client(c.id),
+    })
+}
+
+fn clients(api: &Api, caller: Caller) -> Result<Response> {
+    let clients: Vec<Value> = api
+        .store
+        .api_clients()?
+        .iter()
+        .map(|c| client_json(c, caller))
+        .collect();
+    Ok(Response::ok(json!({ "clients": clients })))
+}
+
+fn remove_client(api: &Api, id: &str) -> Result<Response> {
+    let id: i64 = id
+        .parse()
+        .map_err(|_| bad_request(format!("identifiant d'appareil appairé invalide : « {id} »")))?;
+    api.store.remove_api_client(id)?;
+    Ok(Response::ok(json!({ "removed": id.to_string() })))
+}
+
+fn pairing(api: &Api, now: i64) -> Result<Response> {
+    let code = new_pairing_code(&api.store, now)?;
+    Ok(Response::created(
+        json!({ "code": code.code, "expires_at": code.expires_at }),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pair {
+    code: String,
+    name: String,
+}
+
+/// Échange un code d'appairage contre le jeton d'un nouvel appareil. Sans
+/// jeton : c'est la porte d'entrée, gardée par le code (10 minutes, 5 essais).
+pub(crate) fn pair(api: &mut Api, bytes: &[u8], now: i64) -> Response {
+    let result = (|| {
+        let Pair { code, name } = body(bytes)?;
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+            return Err(bad_request("nom d'appareil : 1 à 64 caractères"));
+        }
+        if !redeem_pairing_code(&api.store, &code, now)? {
+            return Err(Response::error(
+                403,
+                "code d'appairage invalide ou expiré : en demander un nouveau",
+            ));
+        }
+        let token = random_token();
+        let client = api.store.add_api_client(name, &token_hash(&token), now)?;
+        Ok(Response::created(json!({
+            "token": token,
+            "client": client_json(&client, Caller::Client(client.id)),
+        })))
+    })();
+    result.unwrap_or_else(|e| e)
 }
