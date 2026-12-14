@@ -1,0 +1,62 @@
+# Essais de robustesse par fuzzing (cargo-fuzz, libFuzzer, Rust nightly).
+# Hors de l'espace de travail : `cargo +nightly fuzz run <cible>` depuis la
+# racine. Voir fuzz/README.md.
+[package]
+name = "adzero-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-Proprietary"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+adzero-api = { path = "../crates/adzero-api" }
+adzero-compatibility = { path = "../crates/adzero-compatibility" }
+adzero-dns = { path = "../crates/adzero-dns" }
+adzero-ffi = { path = "../crates/adzero-ffi" }
+adzero-rules = { path = "../crates/adzero-rules" }
+adzero-storage = { path = "../crates/adzero-storage" }
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "dns"
+path = "fuzz_targets/dns.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tunnel"
+path = "fuzz_targets/tunnel.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lists"
+path = "fuzz_targets/lists.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http"
+path = "fuzz_targets/http.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine"
+path = "fuzz_targets/engine.rs"
+test = false
+doc = false
+bench = false

@@ -386,7 +386,7 @@ pub fn serve(listen: SocketAddr, db: &Path) -> Result<ApiServer, BoxError> {
     }
     let shared = http::Shared {
         api: Mutex::new(open_api(db)?),
-        assets: assets::Assets::new(),
+        assets: Arc::new(assets::Assets::new()),
         tls: None,
         origin: None,
     };
@@ -433,7 +433,7 @@ pub fn serve_control_at(
     };
     let shared = http::Shared {
         api: Mutex::new(open_api(db)?),
-        assets: assets::Assets::new(),
+        assets: Arc::new(assets::Assets::new()),
         tls: Some(http::Tls::new(authority, published, host)?),
         origin: Some(info.origin.clone()),
     };
@@ -546,4 +546,24 @@ fn html_escape(text: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+/// Fait passer `input`, des octets reçus tels quels, par le serveur HTTP
+/// (comme sur l'API locale) et renvoie les octets répondus, avec l'API pour
+/// la requête suivante. Pour les essais de robustesse : aucune entrée ne
+/// doit le faire paniquer.
+#[doc(hidden)]
+pub fn serve_bytes(api: Api, input: &[u8]) -> (Vec<u8>, Api) {
+    use std::sync::OnceLock;
+    static ASSETS: OnceLock<Arc<assets::Assets>> = OnceLock::new();
+    let shared = http::Shared {
+        api: Mutex::new(api),
+        assets: ASSETS.get_or_init(|| Arc::new(assets::Assets::new())).clone(),
+        tls: None,
+        origin: None,
+    };
+    let mut stream = http::Memory::new(input);
+    http::serve_stream(&shared, http::Scheme::Local, &mut stream);
+    let api = shared.api.into_inner().unwrap_or_else(PoisonError::into_inner);
+    (stream.output, api)
 }

@@ -105,7 +105,7 @@ fn server_config(
 /// Ce que partagent les connexions.
 pub(crate) struct Shared {
     pub(crate) api: Mutex<Api>,
-    pub(crate) assets: Assets,
+    pub(crate) assets: Arc<Assets>,
     pub(crate) tls: Option<Tls>,
     /// L'adresse publiée du centre de contrôle (`https://…`).
     pub(crate) origin: Option<String>,
@@ -163,7 +163,7 @@ fn connection(shared: &Shared, stream: TcpStream) {
     let _ = stream.set_nodelay(true);
     let Some(tls) = &shared.tls else {
         let mut stream = stream;
-        serve(shared, Scheme::Local, &mut stream);
+        serve_stream(shared, Scheme::Local, &mut stream);
         return;
     };
     let mut first = [0u8; 1];
@@ -173,13 +173,13 @@ fn connection(shared: &Shared, stream: TcpStream) {
                 return;
             };
             let mut tls_stream = StreamOwned::new(conn, stream);
-            serve(shared, Scheme::Https, &mut tls_stream);
+            serve_stream(shared, Scheme::Https, &mut tls_stream);
             tls_stream.conn.send_close_notify();
             let _ = tls_stream.conn.complete_io(&mut tls_stream.sock);
         }
         Ok(1) => {
             let mut stream = stream;
-            serve(shared, Scheme::Setup, &mut stream);
+            serve_stream(shared, Scheme::Setup, &mut stream);
         }
         _ => {}
     }
@@ -244,7 +244,40 @@ enum ReadError {
     Reject(u16, &'static str),
 }
 
-fn serve<S: Read + Write>(shared: &Shared, scheme: Scheme, stream: &mut S) {
+/// Un flux en mémoire : lit `input`, garde ce qui est écrit.
+pub(crate) struct Memory<'a> {
+    input: &'a [u8],
+    pub(crate) output: Vec<u8>,
+}
+
+impl<'a> Memory<'a> {
+    pub(crate) fn new(input: &'a [u8]) -> Memory<'a> {
+        Memory {
+            input,
+            output: Vec::new(),
+        }
+    }
+}
+
+impl Read for Memory<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.input.read(buf)
+    }
+}
+
+impl Write for Memory<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.output.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Sert les requêtes d'une connexion jusqu'à sa fin.
+pub(crate) fn serve_stream<S: Read + Write>(shared: &Shared, scheme: Scheme, stream: &mut S) {
     let mut buf = Vec::with_capacity(4096);
     for served in 1..=MAX_REQUESTS_PER_CONNECTION {
         let incoming = match read_request(stream, &mut buf) {

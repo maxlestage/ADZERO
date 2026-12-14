@@ -29,6 +29,8 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `apps/ios` | application iOS et iPadOS (Network Extension DNS seul) : projet XcodeGen (`generate.sh`), `AdzeroKit` (paquet Swift testé par `swift test`) ; aucune décision en Swift |
 | `site/` | site public en PWA (HTML, CSS, un script et un service worker, aucune ressource extérieure), publié sur GitHub Pages par `.github/workflows/pages.yml` ; `site/build.sh` le construit et le vérifie, `site/test.js` l'essaie dans Chromium |
 | `design/` | `render.js` : génère les icônes, écrans de démarrage, carte de partage et captures (Playwright) |
+| `fuzz/` | fuzzing (cargo-fuzz) des entrées venues du réseau : DNS, tunnel, listes, HTTP, moteur mobile ; graines dans `seeds/` ; voir `fuzz/README.md` |
+| `deny.toml` | audit des dépendances (cargo-deny) : failles connues, licences, sources ; `.github/workflows/audit.yml` |
 | `licenses/` | mentions des composants tiers, générées par `licenses/generate.sh` (cargo-about) ; la CI vérifie qu'elles sont à jour |
 | `documentation/` | décisions verrouillées, feuille de route |
 
@@ -61,3 +63,5 @@ Tout ce que la CI exécute doit passer avant de terminer.
   applications : en ajouter, ne pas les renommer. Pas de champ `message` dans
   une erreur exportée (conflit avec `Throwable.message` en Kotlin).
 - Pas de `unsafe` (interdit par les lints du workspace).
+- **Entrées du réseau.** Tout analyseur d'octets venus de l'extérieur a sa
+  cible de fuzzing (`fuzz/`) ; une nouvelle dépendance passe `cargo deny check`.

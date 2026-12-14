@@ -1,0 +1,30 @@
+name: Audit des dépendances
+
+# À chaque envoi qui touche aux dépendances, et chaque semaine : une faille
+# peut être publiée sans que le code change.
+on:
+  push:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/Cargo.toml
+      - deny.toml
+      - .github/workflows/audit.yml
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: Failles connues, licences, sources (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3
+      - run: cargo deny --locked check

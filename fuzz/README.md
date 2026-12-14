@@ -1,0 +1,23 @@
+# Fuzzing
+
+Les entrées qui viennent du réseau passent ici par des millions de variantes
+aléatoires (libFuzzer) : aucune ne doit faire paniquer ADZERO, et les
+propriétés de sûreté doivent tenir.
+
+| Cible | Entrée | Propriétés vérifiées |
+|---|---|---|
+| `dns` | requêtes et réponses DNS | SERVFAIL et réponse de blocage répondent à la requête (identifiant, question) |
+| `tunnel` | paquets IPv4 et IPv6 du tunnel | un datagramme lu se reconstruit à l'identique, sens inversé |
+| `lists` | listes de filtrage, noms de domaine | aucune règle d'un seul label ; domaines essentiels jamais bloqués ; forme canonique stable |
+| `http` | octets reçus par le serveur HTTP de la passerelle | réponses HTTP/1.1 bien formées |
+| `engine` | moteur mobile : paquet du tunnel, puis réponse du résolveur | réponse réinjectée lisible et dans le MTU ; jamais de réponse étrangère |
+
+```sh
+rustup toolchain install nightly && cargo +nightly install cargo-fuzz
+cargo +nightly fuzz run dns fuzz/corpus/dns fuzz/seeds/dns -- -max_total_time=300
+```
+
+`seeds/` : exemples valides écrits à la main, versionnés. `corpus/` : ce
+que le fuzzer découvre, non versionné. La CI lance chaque cible 2 minutes à
+chaque envoi et 20 minutes chaque semaine (`.github/workflows/fuzz.yml`) ;
+une entrée qui fait planter est jointe au rapport.

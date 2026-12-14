@@ -38,9 +38,15 @@ fn answer(query: &[u8]) -> Vec<u8> {
 
 impl Upstream {
     fn start() -> Upstream {
-        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        // UDP et TCP sur le même port : réessayer si le port TCP est déjà pris.
+        let (udp, tcp) = (0..50)
+            .find_map(|_| {
+                let udp = UdpSocket::bind("127.0.0.1:0").ok()?;
+                let tcp = TcpListener::bind(udp.local_addr().ok()?).ok()?;
+                Some((udp, tcp))
+            })
+            .unwrap();
         let addr = udp.local_addr().unwrap();
-        let tcp = TcpListener::bind(addr).unwrap();
         let queries = Arc::new(AtomicUsize::new(0));
         let count = queries.clone();
         thread::spawn(move || {

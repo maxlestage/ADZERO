@@ -1,0 +1,6 @@
+[Adblock Plus 2.0]
+! commentaire
+||traqueur.exemple.net^
+@@||ok.exemple.net^
+||pubs.exemple.com^$third-party
+exemple.org

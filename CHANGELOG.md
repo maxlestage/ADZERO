@@ -1,5 +1,25 @@
 # Journal des modifications
 
+## 0.9.0 — phase 9 : sécurité, robustesse, charge
+
+- **Audit des dépendances** (`deny.toml`, cargo-deny) : failles connues
+  (RustSec), crates retirées, licences, sources ; à chaque changement de
+  dépendance et chaque semaine (`.github/workflows/audit.yml`). Aucune
+  alerte.
+- **Fuzzing** (`fuzz/`, cargo-fuzz) de toutes les entrées venues du réseau :
+  requêtes et réponses DNS, paquets IPv4/IPv6 du tunnel, listes de
+  filtrage, serveur HTTP de la passerelle, moteur mobile de bout en bout.
+  Les propriétés de sûreté sont vérifiées à chaque entrée (réponse qui
+  répond à la requête, aucune règle d'un seul label, domaines essentiels
+  jamais bloqués, jamais de réponse étrangère réinjectée). Plus de
+  100 millions d'entrées sans plantage ; 2 minutes par cible à chaque
+  envoi, 20 minutes chaque semaine (`.github/workflows/fuzz.yml`).
+- **Charge et endurance** (`adzero-network/tests/load.rs`) : 16 clients en
+  parallèle, UDP et TCP, moitié bloqués, moitié transmis, maintenance en
+  marche ; chaque réponse vérifiée, mémoire stable. 27 000 requêtes/s,
+  latence médiane 0,2 ms (machine de développement). `ADZERO_LOAD_WAVES`
+  pour un essai long.
+
 ## 0.8.0 — centre de contrôle HTTPS, application iOS, site en PWA
 
 - **Centre de contrôle** (`adzero serve --control 192.168.1.10`,

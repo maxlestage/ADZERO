@@ -13,7 +13,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
 | 7. ADZERO AI | Modèles locaux, réduction des faux positifs | À faire |
 | 8. ADZERO CONTROL CENTER | Tableau de bord, gestion centralisée, synchronisation | Centre de contrôle web installable, HTTPS sur le réseau local, appareils appairés (0.8.0) ; synchronisation avec les applications à faire |
-| 9. ADZERO SECURITY | Audit, mises à jour signées, charge, stabilité 72 h | À faire |
+| 9. ADZERO SECURITY | Audit, mises à jour signées, charge, stabilité 72 h | Audit des dépendances (cargo-deny), fuzzing des entrées réseau, essai de charge (0.9.0) ; mises à jour signées et 72 h sur la passerelle de référence à faire |
 | 10. ADZERO RELEASE | Documentation, publication, abonnements, assistance | À faire |
 
 ## Livré
@@ -42,6 +42,7 @@ Avec 200 000 domaines bloqués, sur la machine de développement (Linux x86-64) 
 | Latence d'une décision réseau | 10 ms | 0,5 µs en moyenne, 36 µs au pire | `cargo test --release -p adzero-network --test budget -- --nocapture` |
 | Mémoire du moteur réseau au repos | 50 Mo | 33 Mo (pic de 45 Mo au chargement) | `VmRSS` de `adzero serve` |
 | CPU au repos | 1 % | 0,4 % | `/proc/<pid>/stat` sur 5 s |
+| Charge (16 clients, UDP et TCP, moitié bloqués) | — | 27 000 requêtes/s, latence médiane 0,2 ms, 99e centile 4 ms, mémoire stable (+3 Mio sur 72 000 requêtes) | `cargo test --release -p adzero-network --test load -- --nocapture` |
 
 À refaire sur la passerelle de référence (mini-PC ou Raspberry Pi) quand elle
 sera choisie.

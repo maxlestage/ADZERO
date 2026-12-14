@@ -1,0 +1,44 @@
+name: Fuzzing
+
+# Robustesse des entrées venues du réseau (DNS, paquets du tunnel, HTTP,
+# listes, moteur mobile) : 2 minutes par cible à chaque envoi, 20 minutes
+# chaque semaine.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "41 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzzing (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [dns, tunnel, lists, http, engine]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz@0.13.2
+      - name: Durée
+        run: |
+          if [ "${{ github.event_name }}" = schedule ]; then echo SECONDS_MAX=1200; else echo SECONDS_MAX=120; fi >> "$GITHUB_ENV"
+      - run: cargo fuzz build ${{ matrix.target }}
+      - run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }}
+          cargo fuzz run ${{ matrix.target }} fuzz/corpus/${{ matrix.target }} fuzz/seeds/${{ matrix.target }} \
+            -- -max_total_time=$SECONDS_MAX -rss_limit_mb=2048
+      # Un plantage : l'entrée qui le provoque, pour le reproduire
+      # (cargo +nightly fuzz run <cible> <fichier>).
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
