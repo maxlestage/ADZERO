@@ -1,0 +1,48 @@
+# Publie le site public d'ADZERO (site/) sur GitHub Pages :
+# https://maxlestage.github.io/ADZERO/
+#
+# Réglage, une fois : GitHub → le dépôt → Settings → Pages → Build and
+# deployment → Source : « GitHub Actions ».
+#
+# Lancé par chaque envoi sur master qui touche le site ou la version, et à la
+# main : Actions → Site → Run workflow.
+
+name: Site
+
+on:
+  push:
+    branches: [master]
+    paths: [site/**, Cargo.toml, .github/workflows/pages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Construction du site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - run: site/build.sh dist
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Publication
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

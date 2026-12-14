@@ -25,6 +25,9 @@
 - Mentions des composants tiers (`licenses/`, cargo-about) livrées avec le
   paquet Debian, les bibliothèques mobiles et l'application ; la CI vérifie
   qu'elles sont à jour.
+- Site public (`site/`), publié sur GitHub Pages : fonctionnement,
+  promesses et limites, état par appareil, vie privée, questions. Aucun
+  script, aucune ressource extérieure, aucun traceur.
 - CI : construction de l'APK, tests unitaires et lint Android ; le test
   Kotlin fait passer de vrais paquets IP par le moteur et le code de
   transmission de l'application.

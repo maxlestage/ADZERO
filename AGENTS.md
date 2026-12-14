@@ -26,6 +26,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
 | `apps/gateway` | service systemd, configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI |
 | `apps/android` | application Android et Android TV (`VpnService` DNS seul, Gradle, sans AndroidX) ; aucune décision en Kotlin |
+| `site/` | site public (HTML et CSS statiques, sans script ni ressource extérieure), publié sur GitHub Pages par `.github/workflows/pages.yml` ; `site/build.sh` le construit et le vérifie |
 | `licenses/` | mentions des composants tiers, générées par `licenses/generate.sh` (cargo-about) ; la CI vérifie qu'elles sont à jour |
 | `documentation/` | décisions verrouillées, feuille de route |
 

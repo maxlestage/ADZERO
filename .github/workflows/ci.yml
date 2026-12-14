@@ -99,6 +99,14 @@ jobs:
           name: adzero-deb
           path: target/deb/*.deb
 
+  site:
+    name: Site public (construction et contrôles)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Version remplacée, aucune ressource extérieure, ancres valides.
+      - run: site/build.sh dist
+
   licenses:
     name: Mentions des licences tierces à jour
     runs-on: ubuntu-latest

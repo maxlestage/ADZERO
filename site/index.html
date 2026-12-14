@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>ADZERO — moins de publicités, sans tricher</title>
+<meta name="description" content="ADZERO bloque les publicités et les traqueurs identifiables sur vos téléviseurs, téléphones et tablettes, localement, sans compte et sans collecter vos données.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"> ADZERO</a>
+    <nav aria-label="Sections">
+      <a href="#fonctionnement">Fonctionnement</a>
+      <a href="#promesses">Promesses</a>
+      <a href="#appareils">Appareils</a>
+      <a href="#questions">Questions</a>
+    </nav>
+  </div>
+</header>
+
+<main id="contenu">
+  <section class="hero">
+    <div class="wrap">
+      <p class="badge">En développement · version {{VERSION}}</p>
+      <h1>Moins de publicités et de traqueurs,<br>sans tricher.</h1>
+      <p class="lead">ADZERO bloque les publicités et les traqueurs identifiables sur vos
+        téléviseurs, téléphones et tablettes. Tout se passe chez vous&nbsp;: pas de compte,
+        pas de serveur ADZERO, aucune donnée de visionnage collectée.</p>
+      <ul class="facts">
+        <li><strong>Local</strong><span>les décisions sont prises sur l’appareil ou votre passerelle</span></li>
+        <li><strong>Sûr</strong><span>dans le doute, ADZERO ne bloque rien</span></li>
+        <li><strong>Honnête</strong><span>aucune compatibilité annoncée sans test</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="fonctionnement" class="wrap">
+    <h2>Comment ça marche</h2>
+    <ol class="steps">
+      <li>
+        <h3>Votre appareil demande une adresse</h3>
+        <p>Avant de charger une publicité, une application demande où se trouve le serveur
+          qui la fournit&nbsp;: c’est une requête DNS.</p>
+      </li>
+      <li>
+        <h3>ADZERO la reconnaît</h3>
+        <p>Le moteur compare le nom demandé aux listes que vous avez choisies, en moins
+          d’une microseconde en moyenne. Les domaines essentiels au fonctionnement des
+          services ne sont jamais bloqués.</p>
+      </li>
+      <li>
+        <h3>La publicité ne se charge pas</h3>
+        <p>Pour un domaine publicitaire ou un traqueur, ADZERO répond «&nbsp;introuvable&nbsp;».
+          Tout le reste passe normalement, par le résolveur de votre box ou de votre opérateur.</p>
+      </li>
+    </ol>
+    <p class="note">Sur Android, ADZERO crée son propre VPN, local à l’appareil&nbsp;: aucun
+      abonnement, aucun serveur. Pour les téléviseurs qui ne peuvent rien installer, une
+      passerelle (Raspberry Pi, mini-PC) protège toute la maison.</p>
+  </section>
+
+  <section id="promesses" class="wrap">
+    <h2>Ce qu’ADZERO promet, et ce qu’il ne promet pas</h2>
+    <div class="two">
+      <div class="card yes">
+        <h3>ADZERO fait</h3>
+        <ul>
+          <li>Bloquer les requêtes publicitaires externes identifiables.</li>
+          <li>Bloquer les traqueurs connus.</li>
+          <li>Vous laisser autoriser un domaine, faire une pause ou signaler une erreur en un geste.</li>
+          <li>N’installer une liste que si elle est saine, et revenir en arrière en cas de problème.</li>
+          <li>Continuer à vous laisser naviguer si quelque chose tombe en panne.</li>
+        </ul>
+      </div>
+      <div class="card no">
+        <h3>ADZERO ne fait pas</h3>
+        <ul>
+          <li>Supprimer les publicités insérées dans un flux vidéo&nbsp;: elles arrivent avec le programme.</li>
+          <li>Contourner une protection (DRM) ni déchiffrer un flux.</li>
+          <li>Couper un contenu légitime.</li>
+          <li>Demander vos identifiants de plateformes.</li>
+          <li>Enregistrer ce que vous regardez.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="appareils" class="wrap">
+    <h2>Appareils</h2>
+    <div class="table" role="region" aria-label="État par appareil" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">Appareil</th><th scope="col">Comment</th><th scope="col">État</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Toute la maison (passerelle Linux)</th><td>Raspberry Pi, mini-PC ou NAS sous Debian, Ubuntu ou Raspberry Pi OS</td><td><span class="state ok">Fonctionne</span> paquets testés automatiquement</td></tr>
+          <tr><th scope="row">Smart TV (Samsung, LG…)</th><td>Par la passerelle&nbsp;: rien à installer sur le téléviseur</td><td><span class="state ok">Fonctionne</span> via la passerelle</td></tr>
+          <tr><th scope="row">Android et Android TV</th><td>Application avec VPN local</td><td><span class="state test">En test</span> pas encore essayée sur appareil</td></tr>
+          <tr><th scope="row">iPhone et iPad</th><td>Application (extension réseau)</td><td><span class="state soon">À venir</span></td></tr>
+          <tr><th scope="row">Apple TV</th><td>Application</td><td><span class="state soon">À venir</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Plateformes de streaming&nbsp;: chaque combinaison plateforme et appareil a sa
+      fiche, et n’est annoncée compatible qu’après un test documenté. Aujourd’hui, aucune ne
+      l’est encore.</p>
+  </section>
+
+  <section id="vie-privee" class="wrap">
+    <h2>Vie privée</h2>
+    <ul class="grid">
+      <li><strong>Pas de compte</strong> ni d’inscription.</li>
+      <li><strong>Rien ne part chez ADZERO</strong>&nbsp;: il n’y a pas de serveur ADZERO.</li>
+      <li><strong>Pas d’historique de visionnage</strong>&nbsp;: seuls les domaines effectivement bloqués sont gardés, sur l’appareil.</li>
+      <li><strong>Pas de sauvegarde dans le nuage</strong> des données de l’application.</li>
+      <li><strong>Ce site</strong> ne charge aucune ressource extérieure et ne contient ni traceur ni cookie.</li>
+    </ul>
+  </section>
+
+  <section id="questions" class="wrap">
+    <h2>Questions</h2>
+    <details>
+      <summary>Faut-il un VPN ou un abonnement&nbsp;?</summary>
+      <p>Non. Sur Android, l’application crée elle-même un VPN local&nbsp;: Android vous demande
+        de l’autoriser à «&nbsp;configurer une connexion VPN&nbsp;», c’est celui d’ADZERO. Votre trafic
+        ne part vers aucun serveur extérieur, votre adresse IP et votre vitesse ne changent pas.
+        Android n’accepte qu’un VPN à la fois.</p>
+    </details>
+    <details>
+      <summary>Les publicités des vidéos vont-elles disparaître&nbsp;?</summary>
+      <p>Pas celles qui sont insérées dans le flux vidéo lui-même&nbsp;: elles arrivent avec le
+        programme et ADZERO ne les touche pas. ADZERO bloque les publicités et traqueurs
+        chargés depuis des serveurs identifiables&nbsp;; l’effet dépend donc de chaque
+        application, et n’est annoncé qu’une fois testé.</p>
+    </details>
+    <details>
+      <summary>Que se passe-t-il si un site ne fonctionne plus&nbsp;?</summary>
+      <p>Signalez le blocage depuis l’application&nbsp;: le domaine est autorisé aussitôt. Vous
+        pouvez aussi mettre la protection en pause trente minutes. Les domaines essentiels aux
+        services ne sont jamais bloqués.</p>
+    </details>
+    <details>
+      <summary>D’où viennent les listes de blocage&nbsp;?</summary>
+      <p>Vous choisissez les vôtres, parmi les listes publiques au format hosts, domaines ou
+        Adblock. ADZERO les vérifie à chaque mise à jour et refuse une liste vide, tronquée ou
+        qui n’en est pas une.</p>
+    </details>
+    <details>
+      <summary>Est-ce que ça ralentit la connexion&nbsp;?</summary>
+      <p>Non&nbsp;: une décision prend en moyenne une demi-microseconde avec 200&nbsp;000 domaines
+        bloqués, et la passerelle occupe environ 35&nbsp;Mo de mémoire.</p>
+    </details>
+    <details>
+      <summary>Quand pourrai-je l’installer&nbsp;?</summary>
+      <p>La passerelle Linux fonctionne déjà. L’application Android est en test&nbsp;; les
+        applications Apple suivront. ADZERO n’annonce une plateforme qu’une fois testée.</p>
+    </details>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>ADZERO {{VERSION}} · © 2026 Maxime Lestage · Logiciel propriétaire, tous droits réservés.</p>
+    <p><a href="https://github.com/maxlestage/ADZERO">Code source et documentation</a></p>
+  </div>
+</footer>
+</body>
+</html>
