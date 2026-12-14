@@ -1,0 +1,117 @@
+# Projet Xcode de l'application iOS, décrit pour XcodeGen :
+#   apps/ios/generate.sh        (après crates/adzero-ffi/build-apple.sh)
+#
+# Avant d'essayer sur un iPhone : renseigner DEVELOPMENT_TEAM, et si besoin
+# ADZERO_BUNDLE_ID et ADZERO_APP_GROUP (identifiants de votre compte Apple).
+# L'extension réseau demande la capacité « Network Extensions » (Packet
+# Tunnel) et un groupe d'applications commun aux deux cibles.
+name: ADZERO
+options:
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  developmentLanguage: fr
+settings:
+  base:
+    MARKETING_VERSION: "${ADZERO_VERSION}"
+    CURRENT_PROJECT_VERSION: "${ADZERO_BUILD}"
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    ADZERO_BUNDLE_ID: adzero.ios
+    ADZERO_APP_GROUP: group.adzero.ios
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: "NO"
+packages:
+  AdzeroKit:
+    path: AdzeroKit
+targets:
+  ADZERO:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+      - path: ../../target/apple/AdzeroEngine.swift
+        group: Engine
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../licenses/THIRD-PARTY-mobile.txt
+        buildPhase: resources
+    dependencies:
+      - target: ADZEROTunnel
+      - package: AdzeroKit
+      - framework: ../../target/apple/AdzeroEngineFFI.xcframework
+        embed: false
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: ADZERO
+        CFBundleDevelopmentRegion: fr
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchShield
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+        AdzeroAppGroup: $(ADZERO_APP_GROUP)
+        AdzeroTunnelBundle: $(ADZERO_BUNDLE_ID).tunnel
+    entitlements:
+      path: App/ADZERO.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        com.apple.security.application-groups: [$(ADZERO_APP_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ADZERO_BUNDLE_ID)
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+  ADZEROTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Tunnel
+      - Shared
+      - path: ../../target/apple/AdzeroEngine.swift
+        group: Engine
+    dependencies:
+      - package: AdzeroKit
+      - framework: ../../target/apple/AdzeroEngineFFI.xcframework
+        embed: false
+    info:
+      path: Tunnel/Info.plist
+      properties:
+        CFBundleDisplayName: ADZERO
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        AdzeroAppGroup: $(ADZERO_APP_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    entitlements:
+      path: Tunnel/ADZEROTunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        com.apple.security.application-groups: [$(ADZERO_APP_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ADZERO_BUNDLE_ID).tunnel
+        TARGETED_DEVICE_FAMILY: "1,2"
+
+schemes:
+  ADZERO:
+    build:
+      targets:
+        ADZERO: all

@@ -179,7 +179,7 @@ jobs:
             apps/android/app/build/reports/
 
   ffi-apple:
-    name: Liaison Swift et XCFramework (iOS, macOS)
+    name: Liaison Swift, XCFramework et application iOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,6 +189,23 @@ jobs:
         run: crates/adzero-ffi/tests/run-swift.sh
       - name: XCFramework
         run: crates/adzero-ffi/build-apple.sh
+      - name: AdzeroKit (résolveurs, transmission, téléchargement ; sur macOS)
+        run: swift test --package-path apps/ios/AdzeroKit
+      - name: Application iOS (simulateur et iPhone, sans signature)
+        run: |
+          set -o pipefail
+          brew install xcodegen
+          apps/ios/generate.sh
+          for destination in "generic/platform=iOS Simulator" "generic/platform=iOS"; do
+            xcodebuild -project apps/ios/ADZERO.xcodeproj -scheme ADZERO -configuration Release \
+              -destination "$destination" -derivedDataPath build/ios -quiet \
+              CODE_SIGNING_ALLOWED=NO build
+          done
+          # L'extension réseau est bien dans l'application, avec son point d'extension.
+          app=build/ios/Build/Products/Release-iphoneos/ADZERO.app
+          plutil -extract NSExtension.NSExtensionPointIdentifier raw "$app/PlugIns/ADZEROTunnel.appex/Info.plist" \
+            | grep -qx com.apple.networkextension.packet-tunnel
+          ls -la "$app" "$app/PlugIns"
       - uses: actions/upload-artifact@v4
         with:
           name: adzero-apple

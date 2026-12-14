@@ -1,0 +1,8 @@
+ADZERO.xcodeproj/
+App/Info.plist
+Tunnel/Info.plist
+App/ADZERO.entitlements
+Tunnel/ADZEROTunnel.entitlements
+AdzeroKit/.build/
+AdzeroKit/.swiftpm/
+build/
