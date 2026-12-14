@@ -19,6 +19,11 @@
   marche ; chaque réponse vérifiée, mémoire stable. 27 000 requêtes/s,
   latence médiane 0,2 ms (machine de développement). `ADZERO_LOAD_WAVES`
   pour un essai long.
+- **Centre de contrôle** : chaque requête à la passerelle a un délai
+  maximal (10 s). Hors de la maison, l'adresse privée peut ne jamais
+  répondre ; le bandeau « passerelle injoignable » et les dernières
+  données s'affichent alors au lieu d'un écran figé. La déconnexion
+  n'envoie plus de lecture avec un accès en cours de révocation.
 
 ## 0.8.0 — centre de contrôle HTTPS, application iOS, site en PWA
 

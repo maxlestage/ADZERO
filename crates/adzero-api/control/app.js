@@ -15,6 +15,7 @@ const state = {
   codeTimer: null,
   loading: null,
   again: false,
+  leaving: false,
 };
 
 // ---- Outils ----------------------------------------------------------------
@@ -74,6 +75,9 @@ function toast(message) {
 
 // ---- API -------------------------------------------------------------------
 
+/** Délai maximal d'une requête à la passerelle. */
+const API_TIMEOUT_MS = 10000;
+
 class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -86,6 +90,10 @@ async function api(method, path, body) {
   const token = localStorage.getItem(TOKEN_KEY);
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
+  // Hors de la maison, l'adresse privée de la passerelle peut ne jamais
+  // répondre : sans délai maximal, la requête resterait pendante.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), API_TIMEOUT_MS);
   let response;
   try {
     response = await fetch(`/api/v1${path}`, {
@@ -94,9 +102,12 @@ async function api(method, path, body) {
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
       credentials: "omit",
+      signal: abort.signal,
     });
   } catch {
     throw new ApiError(0, "Passerelle injoignable : vérifie que tu es sur le réseau de la maison.");
+  } finally {
+    clearTimeout(timer);
   }
   let data = null;
   try { data = await response.json(); } catch { data = null; }
@@ -153,6 +164,7 @@ function standalone() {
 
 function signOut() {
   localStorage.removeItem(TOKEN_KEY);
+  state.leaving = false;
   for (const key of Object.keys(localStorage)) if (key.startsWith(CACHE_PREFIX)) localStorage.removeItem(key);
   showPairing();
 }
@@ -219,7 +231,7 @@ for (const button of document.querySelectorAll("[data-tab]")) {
 /** Recharge l'onglet affiché. Pendant un chargement, la demande n'est pas
     perdue : un nouveau chargement suit, pour montrer l'état après l'action. */
 async function refresh() {
-  if (!localStorage.getItem(TOKEN_KEY)) return;
+  if (!localStorage.getItem(TOKEN_KEY) || state.leaving) return;
   if (state.loading) {
     state.again = true;
     return state.loading;
@@ -234,7 +246,7 @@ async function refresh() {
       } catch (error) {
         if (error.status !== 401) toast(error.message);
       }
-    } while (state.again && localStorage.getItem(TOKEN_KEY));
+    } while (state.again && localStorage.getItem(TOKEN_KEY) && !state.leaving);
   })();
   try {
     await state.loading;
@@ -549,6 +561,11 @@ $("allow-form").addEventListener("submit", (event) => {
 $("logout").addEventListener("click", (event) => {
   if (!confirm("Déconnecter cet appareil ? Il faudra un nouveau code pour revenir.")) return;
   act(event.currentTarget, async () => {
+    // Plus aucune lecture une fois l'accès révoqué : on attend celles déjà
+    // lancées et on n'en lance plus.
+    state.leaving = true;
+    clearInterval(state.timer);
+    await state.loading;
     try {
       const { clients } = await api("GET", "/clients");
       const me = clients.find((c) => c.current);

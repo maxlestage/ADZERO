@@ -162,7 +162,8 @@ function dnsQuery(port, name) {
   offline = true;
   await context.setOffline(true);
   await page.reload();
-  await page.waitForSelector('#offline:not([hidden])', { timeout: 5000 }).catch(() => {});
+  // Le délai de l'interface (10 s) borne l'attente même si la requête reste pendante.
+  await page.waitForSelector('#offline:not([hidden])', { timeout: 15000 }).catch(() => {});
   ok(await page.isVisible('#offline'), 'hors ligne : bandeau « passerelle injoignable »');
   ok((await page.textContent('#recent')).includes('pubs.exemple.com'), 'hors ligne : dernières données affichées');
   ok(await page.evaluate(() => getComputedStyle(document.querySelector('.tabs')).position === 'fixed'), 'hors ligne : style appliqué');
