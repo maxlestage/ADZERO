@@ -503,6 +503,7 @@ function listItem(l) {
     `${number.format(l.rules)} règles`,
     l.category === "ads" ? "publicités" : "traqueurs",
     `mise à jour ${ago(l.last_updated)}`,
+    l.signing_key_id ? `signée (clé ${l.signing_key_id})` : null,
     l.last_error ? `dernière erreur : ${l.last_error}` : null,
   ].filter(Boolean).join(" · ");
   const update = (event) => act(event.currentTarget, async () => {

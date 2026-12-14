@@ -1,5 +1,28 @@
 # Journal des modifications
 
+## 0.10.0 — phase 9 : listes et paquets signés
+
+- **`adzero-security`** : signatures Ed25519 au format minisign (Rust pur,
+  aussi sous Android et iOS). Signatures identiques octet pour octet à
+  celles de l'outil `minisign`, qui vérifie celles d'ADZERO et dont ADZERO
+  vérifie les siennes (testé en CI).
+- **Listes signées** : une source peut exiger une clé publique
+  (`adzero lists add --public-key`, `adzero lists key`,
+  `Engine.setListPublicKey`). Chaque nouvelle version doit être accompagnée
+  de `<adresse>.minisig` ; sans signature valide, ou signée plus tôt que la
+  version en service (rejeu), elle est refusée et la version en service
+  reste. Le journal des versions note celles qui ont été vérifiées.
+- **`adzero signature keygen | sign | verify`** : créer la clé, signer une
+  liste ou un paquet, vérifier.
+- **Paquets Debian signés en CI** avec le secret `ADZERO_SIGNING_KEY` et
+  vérifiés avec `keys/adzero.pub` (par `adzero` et par `minisign`) ; sans
+  secret, la chaîne est essayée avec une clé jetable.
+- API : `signing_key_id` et `signed_at` dans `GET /lists` ; centre de
+  contrôle et applications : mention « signée (clé …) ».
+- Fuzzing : nouvelle cible `signature` (fichiers `.minisig` et clés).
+- Base au schéma 5 (`list_sources.public_key`, `signed_at`).
+- Guide : [documentation/signatures.md](documentation/signatures.md).
+
 ## 0.9.0 — phase 9 : sécurité, robustesse, charge
 
 - **Audit des dépendances** (`deny.toml`, cargo-deny) : failles connues

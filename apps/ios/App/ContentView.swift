@@ -157,6 +157,9 @@ struct ContentView: View {
                     Text(list.name).font(.headline)
                     Text("\(list.kind == .ads ? "Publicités" : "Traqueurs") · \(list.rules) règles · \(list.lastUpdated.map(Self.time) ?? "jamais mise à jour")\(list.enabled ? "" : " · désactivée")")
                         .font(.footnote).foregroundColor(.secondary)
+                    if let key = list.signingKeyId {
+                        Text("Signée (clé \(key))").font(.footnote).foregroundColor(.secondary)
+                    }
                     if let error = list.lastError {
                         Text(error).font(.footnote).foregroundColor(.orange)
                     }

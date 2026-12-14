@@ -289,6 +289,8 @@ pub struct ListSourceInfo {
     pub last_updated: Option<i64>,
     /// Erreur de la dernière vérification.
     pub last_error: Option<String>,
+    /// Identifiant de la clé dont la signature est exigée (listes signées).
+    pub signing_key_id: Option<String>,
 }
 
 /// Le résultat de la mise à jour d'une liste.
@@ -715,8 +717,33 @@ impl Engine {
                 rules: s.rules,
                 last_updated: s.last_updated,
                 last_error: s.last_error,
+                signing_key_id: s
+                    .public_key
+                    .as_deref()
+                    .and_then(|k| adzero_security::PublicKey::parse(k).ok())
+                    .map(|k| k.id()),
             })
             .collect())
+    }
+
+    /// Exige une signature minisign faite avec `public_key` (la ligne en
+    /// base64, `RW...`) pour chaque nouvelle version de la liste `name` ; sans
+    /// clé, n'en exige plus. La version en service sera retéléchargée et
+    /// vérifiée à la prochaine mise à jour.
+    pub fn set_list_public_key(&self, name: String, public_key: Option<String>) -> Result<(), EngineError> {
+        let key = public_key
+            .as_deref()
+            .map(adzero_security::PublicKey::parse)
+            .transpose()
+            .map_err(|e| invalid(format!("clé publique : {e}")))?;
+        let store = lock(&self.store);
+        store.set_list_public_key(&name, key.as_ref().map(|k| k.to_base64()).as_deref())?;
+        let detail = match &key {
+            Some(k) => format!("{name} : clé {}", k.id()),
+            None => format!("{name} : signature plus exigée"),
+        };
+        store.log_security_event("list-key", &detail, now())?;
+        Ok(())
     }
 
     /// Met à jour les sources actives avec le téléchargeur de l'application.

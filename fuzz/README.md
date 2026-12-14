@@ -11,6 +11,7 @@ propriétés de sûreté doivent tenir.
 | `lists` | listes de filtrage, noms de domaine | aucune règle d'un seul label ; domaines essentiels jamais bloqués ; forme canonique stable |
 | `http` | octets reçus par le serveur HTTP de la passerelle | réponses HTTP/1.1 bien formées |
 | `engine` | moteur mobile : paquet du tunnel, puis réponse du résolveur | réponse réinjectée lisible et dans le MTU ; jamais de réponse étrangère |
+| `signature` | fichiers `.minisig` et clés (minisign) | seule la vraie signature du contenu signé est acceptée ; pas de panique sur une clé ou une signature malformée |
 
 ```sh
 rustup toolchain install nightly && cargo +nightly install cargo-fuzz

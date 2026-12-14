@@ -391,8 +391,21 @@ fn sources_de_listes_et_versions() {
     let versions = store.list_versions("pubs", 10).unwrap();
     assert_eq!(versions.len(), 3);
     assert_eq!(versions[0], (NOW + 30, v1.clone(), false));
-    assert_eq!(versions[1], (NOW + 10, v2, true));
+    assert_eq!(versions[1], (NOW + 10, v2.clone(), true));
     assert_eq!(store.list_source("pubs").unwrap().unwrap().etag, None);
+
+    // Liste signée : la clé posée, la version en service est à revérifier.
+    store.set_list_public_key("pubs", Some("RWSclé")).unwrap();
+    let source = store.list_source("pubs").unwrap().unwrap();
+    assert_eq!(source.public_key.as_deref(), Some("RWSclé"));
+    assert_eq!((source.sha256, source.signed_at), (None, None));
+    store
+        .record_signed_list_update("pubs", &v2, None, 120, Some(5_000), NOW + 40)
+        .unwrap();
+    assert_eq!(store.list_source("pubs").unwrap().unwrap().signed_at, Some(5_000));
+    store.set_list_public_key("pubs", None).unwrap();
+    assert_eq!(store.list_source("pubs").unwrap().unwrap().public_key, None);
+    assert!(store.set_list_public_key("absente", None).is_err());
 
     store.set_list_source_enabled("pubs", false).unwrap();
     assert!(!store.list_sources().unwrap()[0].enabled);

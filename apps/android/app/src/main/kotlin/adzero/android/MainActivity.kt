@@ -180,6 +180,7 @@ class MainActivity : Activity() {
         val updated = list.lastUpdated?.let { time(it) } ?: getString(R.string.never)
         var text = getString(R.string.list_line, list.name, kind, rules(list.rules.toLong()), updated)
         if (!list.enabled) text += " — " + getString(R.string.list_disabled)
+        list.signingKeyId?.let { text += "\n" + getString(R.string.list_signed, it) }
         list.lastError?.let { text += "\n" + getString(R.string.list_error, it) }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(line(text))

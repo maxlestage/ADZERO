@@ -18,6 +18,7 @@ adzero-compatibility.workspace = true
 adzero-core.workspace = true
 adzero-network.workspace = true
 adzero-rules.workspace = true
+adzero-security.workspace = true
 adzero-storage.workspace = true
 adzero-update = { workspace = true, features = ["http"] }
 clap.workspace = true

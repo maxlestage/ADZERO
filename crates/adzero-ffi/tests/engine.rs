@@ -408,3 +408,86 @@ mod tunnel {
         ));
     }
 }
+
+/// Un téléchargeur qui sert une liste et sa signature.
+struct Signed {
+    body: Vec<u8>,
+    signature: Option<String>,
+}
+
+impl ListFetcher for Signed {
+    fn fetch(&self, url: String, _etag: Option<String>) -> Result<FetchResult, FetchError> {
+        let bytes = if url.ends_with(".minisig") {
+            self.signature
+                .clone()
+                .ok_or(FetchError::Failed { reason: "404".into() })?
+                .into_bytes()
+        } else {
+            self.body.clone()
+        };
+        Ok(FetchResult::Body { bytes, etag: None })
+    }
+}
+
+#[test]
+fn liste_signee_par_l_application() {
+    use adzero_security::{SecretKey, trusted_comment};
+
+    let dir = scratch("signee");
+    let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+    engine
+        .add_list(
+            "pubs".into(),
+            "https://listes.example/pubs.txt".into(),
+            ListKind::Ads,
+        )
+        .unwrap();
+    let key = SecretKey::generate().unwrap();
+    assert!(matches!(
+        engine.set_list_public_key("pubs".into(), Some("pas une clé".into())),
+        Err(EngineError::Invalid { .. })
+    ));
+    engine
+        .set_list_public_key("pubs".into(), Some(key.public_key().to_base64()))
+        .unwrap();
+    assert_eq!(
+        engine.lists().unwrap()[0].signing_key_id,
+        Some(key.public_key().id())
+    );
+
+    // Sans signature : rien n'est installé.
+    let body = hosts("s", 150);
+    let unsigned = Arc::new(Signed {
+        body: body.clone(),
+        signature: None,
+    });
+    let updates = engine.update_lists(unsigned).unwrap();
+    assert!(matches!(updates[0].result, ListUpdateResult::Failed { .. }));
+    assert!(!blocked(&engine, "s1.example.org"));
+
+    // Signée pour un autre contenu : refusée.
+    let forged = Arc::new(Signed {
+        body: body.clone(),
+        signature: Some(
+            key.sign(&hosts("t", 150), &trusted_comment(10, "pubs.txt"))
+                .unwrap(),
+        ),
+    });
+    let updates = engine.update_lists(forged).unwrap();
+    assert!(matches!(updates[0].result, ListUpdateResult::Rejected { .. }));
+
+    // Bien signée : en service.
+    let good = Arc::new(Signed {
+        body: body.clone(),
+        signature: Some(key.sign(&body, &trusted_comment(10, "pubs.txt")).unwrap()),
+    });
+    let updates = engine.update_lists(good).unwrap();
+    assert!(matches!(
+        updates[0].result,
+        ListUpdateResult::Installed { rules: 150, .. }
+    ));
+    assert!(blocked(&engine, "s1.example.org"));
+
+    engine.set_list_public_key("pubs".into(), None).unwrap();
+    assert_eq!(engine.lists().unwrap()[0].signing_key_id, None);
+}

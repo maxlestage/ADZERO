@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
@@ -20,6 +20,7 @@ adzero-network = { path = "crates/adzero-network" }
 adzero-update = { path = "crates/adzero-update", default-features = false }
 adzero-api = { path = "crates/adzero-api" }
 adzero-ffi = { path = "crates/adzero-ffi" }
+adzero-security = { path = "crates/adzero-security" }
 
 clap = { version = "4.6", features = ["derive", "env"] }
 ctrlc = { version = "3.5", features = ["termination"] }

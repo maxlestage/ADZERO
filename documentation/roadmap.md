@@ -13,7 +13,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
 | 7. ADZERO AI | Modèles locaux, réduction des faux positifs | À faire |
 | 8. ADZERO CONTROL CENTER | Tableau de bord, gestion centralisée, synchronisation | Centre de contrôle web installable, HTTPS sur le réseau local, appareils appairés (0.8.0) ; synchronisation avec les applications à faire |
-| 9. ADZERO SECURITY | Audit, mises à jour signées, charge, stabilité 72 h | Audit des dépendances (cargo-deny), fuzzing des entrées réseau, essai de charge (0.9.0) ; mises à jour signées et 72 h sur la passerelle de référence à faire |
+| 9. ADZERO SECURITY | Audit, mises à jour signées, charge, stabilité 72 h | Audit des dépendances (cargo-deny), fuzzing des entrées réseau, essai de charge (0.9.0) ; listes et paquets signés (minisign), protection contre le rejeu (0.10.0) ; création de la clé d'ADZERO et 72 h sur la passerelle de référence à faire |
 | 10. ADZERO RELEASE | Documentation, publication, abonnements, assistance | À faire |
 
 ## Livré
@@ -31,6 +31,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | `adzero-ffi` | 0.6.0 | Le moteur pour Kotlin et Swift (UniFFI), bibliothèques Android et XCFramework ([guide](ffi.md)) |
 | `apps/android` | 0.7.0 | Application Android et Android TV : VPN local DNS seul, VPN permanent ([guide](../apps/android/README.md)) |
 | `adzero-api` | 0.4.0 | API HTTP/JSON locale, authentifiée par jeton ([référence](api.md)) ; centre de contrôle HTTPS et appairage depuis 0.8.0 |
+| `adzero-security` | 0.10.0 | Signatures minisign (Ed25519) des listes et des paquets ([guide](signatures.md)) |
 | `apps/ios` | 0.8.0 | Application iOS et iPadOS : Network Extension DNS seul, toujours active ([guide](../apps/ios/README.md)) |
 
 ## Mesures (objectifs du §11)
@@ -72,5 +73,4 @@ la CI.
 
 `adzero-devices` (phase 3) ;
 `adzero-detector`, `adzero-classifier`, `adzero-vision`, `adzero-audio`
-(phases 6-7) ; `adzero-sync`, `adzero-telemetry` (phase 8) ;
-`adzero-security` (phase 9, dont la signature des paquets de règles ADZERO).
+(phases 6-7) ; `adzero-sync`, `adzero-telemetry` (phase 8).

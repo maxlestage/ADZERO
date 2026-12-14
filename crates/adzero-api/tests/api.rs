@@ -338,6 +338,7 @@ fn listes() {
     assert_eq!(back["rules"], 200);
     let lists = h.ok("GET", "/api/v1/lists", None);
     assert_eq!(lists["lists"][0]["rules"], 200);
+    assert_eq!(lists["lists"][0]["signing_key_id"], Value::Null);
     assert_eq!(lists["lists"][0]["category"], "ads");
 }
 

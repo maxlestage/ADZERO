@@ -30,6 +30,7 @@
     </plurals>
     <string name="list_disabled">désactivée</string>
     <string name="list_error">Dernière erreur : %1$s</string>
+    <string name="list_signed">Signée (clé %1$s)</string>
     <string name="list_enable">Activer</string>
     <string name="list_disable">Désactiver</string>
     <string name="list_rollback">Version précédente</string>

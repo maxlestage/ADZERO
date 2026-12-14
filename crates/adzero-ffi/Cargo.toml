@@ -28,6 +28,7 @@ adzero-dns.workspace = true
 adzero-network.workspace = true
 adzero-rules.workspace = true
 adzero-storage.workspace = true
+adzero-security.workspace = true
 adzero-update.workspace = true
 thiserror.workspace = true
 uniffi = "0.33"

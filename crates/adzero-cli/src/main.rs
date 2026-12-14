@@ -18,6 +18,7 @@ use adzero_core::time::{format_duration, now};
 use adzero_core::{Device, DeviceId, DeviceKind};
 use adzero_network::{Config, FilterHandle, ListFile, Maintenance, Server};
 use adzero_rules::{AllowOrigin, Domain, ListCategory, RuleSet, Verdict, parse_list};
+use adzero_security::{PublicKey, SecretKey, trusted_comment};
 use adzero_storage::{ListSource, Store};
 use adzero_update::{HttpFetcher, ListDir, UpdateOutcome, check_url, rollback, update, update_all};
 use clap::{Parser, Subcommand};
@@ -93,6 +94,39 @@ enum Command {
     /// API locale (HTTP/JSON), centre de contrôle et appareils appairés.
     #[command(subcommand)]
     Api(ApiCommand),
+    /// Signatures minisign : clés, signature et vérification de listes ou de paquets.
+    #[command(subcommand)]
+    Signature(SignatureCommand),
+}
+
+#[derive(Subcommand)]
+enum SignatureCommand {
+    /// Crée une paire de clés : NOM.key (secrète, non chiffrée, à garder
+    /// hors du dépôt) et NOM.pub (publique, à diffuser).
+    Keygen {
+        /// Nom des fichiers, sans extension.
+        #[arg(default_value = "adzero")]
+        name: PathBuf,
+    },
+    /// Signe un fichier : écrit FICHIER.minisig, avec l'heure de signature.
+    Sign {
+        /// Fichier à signer.
+        file: PathBuf,
+        /// Clé secrète (fichier de `adzero signature keygen` ou de `minisign -G -W`).
+        #[arg(long, value_name = "FICHIER")]
+        key: PathBuf,
+    },
+    /// Vérifie un fichier avec sa signature FICHIER.minisig.
+    Verify {
+        /// Fichier signé.
+        file: PathBuf,
+        /// Clé publique : la ligne en base64 ou le fichier .pub.
+        #[arg(long = "public-key", value_name = "CLÉ")]
+        public_key: String,
+        /// Signature, si elle n'est pas à côté du fichier.
+        #[arg(long, value_name = "FICHIER")]
+        signature: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -166,6 +200,22 @@ enum ListsCommand {
         /// Catégorie : ads (publicités) ou trackers (traqueurs).
         #[arg(long, default_value = "ads")]
         category: ListCategory,
+        /// Exige une signature minisign faite avec cette clé publique (la
+        /// ligne en base64 ou le fichier .pub) ; voir `adzero lists key`.
+        #[arg(long = "public-key", value_name = "CLÉ")]
+        public_key: Option<String>,
+    },
+    /// Exige une signature pour une liste (clé publique minisign), affiche la
+    /// clé exigée, ou n'en exige plus (`--remove`).
+    Key {
+        /// Nom de la source.
+        name: String,
+        /// Clé publique : la ligne en base64 (`RW...`) ou le fichier .pub.
+        #[arg(conflicts_with = "remove")]
+        public_key: Option<String>,
+        /// N'exige plus de signature.
+        #[arg(long)]
+        remove: bool,
     },
     /// Liste les sources et l'état de leur dernière mise à jour.
     List,
@@ -315,6 +365,12 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> CliResult {
+    // Les signatures n'ont pas besoin de la base.
+    let command = match cli.command {
+        Command::Signature(command) => return signature(command),
+        command => command,
+    };
+    let cli = Cli { command, ..cli };
     let path = db_path(cli.db);
     let matrix = Matrix::builtin();
     let mut store = open(&path, &matrix)?;
@@ -346,6 +402,8 @@ fn run(cli: Cli) -> CliResult {
         }
         Command::Serve(args) => serve(store, &path, args)?,
         Command::Lists(command) => lists(&mut store, &path, command, now)?,
+        // Traitée avant l'ouverture de la base (voir plus haut).
+        Command::Signature(command) => signature(command)?,
         Command::FalsePositive { id } => match store.report_false_positive(id, now)? {
             Some(domain) => println!("{domain} est sur la liste blanche : il ne sera plus bloqué."),
             None => println!("La détection {id} n'avait rien bloqué : rien à restaurer."),
@@ -999,13 +1057,57 @@ fn lists(store: &mut Store, db: &Path, command: ListsCommand, now: i64) -> CliRe
             .ok_or_else(|| format!("aucune liste « {name} » (voir `adzero lists list`)").into())
     };
     match command {
-        ListsCommand::Add { name, url, category } => {
+        ListsCommand::Add {
+            name,
+            url,
+            category,
+            public_key,
+        } => {
             check_url(&url)?;
+            let key = public_key.as_deref().map(read_public_key).transpose()?;
             store.add_list_source(&name, &url, category, now)?;
+            if let Some(key) = &key {
+                store.set_list_public_key(&name, Some(&key.to_base64()))?;
+            }
             println!(
-                "Liste « {name} » ({}) ajoutée. Télécharger : adzero lists update {name}",
-                category.label()
+                "Liste « {name} » ({}) ajoutée{}. Télécharger : adzero lists update {name}",
+                category.label(),
+                key.map(|k| format!(", signature exigée (clé {})", k.id()))
+                    .unwrap_or_default()
             );
+        }
+        ListsCommand::Key {
+            name,
+            public_key,
+            remove,
+        } => {
+            let current = source(store, &name)?;
+            if remove {
+                store.set_list_public_key(&name, None)?;
+                store.log_security_event("list-key", &format!("{name} : signature plus exigée"), now)?;
+                println!("« {name} » : signature plus exigée.");
+            } else if let Some(text) = public_key {
+                let key = read_public_key(&text)?;
+                store.set_list_public_key(&name, Some(&key.to_base64()))?;
+                store.log_security_event("list-key", &format!("{name} : clé {}", key.id()), now)?;
+                println!(
+                    "« {name} » : signature exigée (clé {}). La version en service sera \
+                     retéléchargée et vérifiée à la prochaine mise à jour : adzero lists update {name}",
+                    key.id()
+                );
+            } else {
+                match current.public_key.as_deref().map(PublicKey::parse) {
+                    Some(Ok(key)) => println!(
+                        "« {name} » : signature exigée (clé {})\n{}",
+                        key.id(),
+                        key.to_base64()
+                    ),
+                    Some(Err(e)) => {
+                        return Err(format!("« {name} » : clé enregistrée illisible ({e})").into());
+                    }
+                    None => println!("« {name} » : aucune signature exigée."),
+                }
+            }
         }
         ListsCommand::List => {
             let sources = store.list_sources()?;
@@ -1013,11 +1115,14 @@ fn lists(store: &mut Store, db: &Path, command: ListsCommand, now: i64) -> CliRe
                 println!("Aucune liste téléchargée. Ajouter : adzero lists add NOM https://...");
             }
             for s in sources {
-                let state = match (&s.last_error, s.last_updated) {
+                let mut state = match (&s.last_error, s.last_updated) {
                     (Some(e), _) => format!("dernière vérification : {e}"),
                     (None, Some(at)) => format!("mise à jour {}", format_age(now - at)),
                     (None, None) => "jamais téléchargée".to_owned(),
                 };
+                if let Some(key) = s.public_key.as_deref().and_then(|k| PublicKey::parse(k).ok()) {
+                    state.push_str(&format!(" ; signée (clé {})", key.id()));
+                }
                 println!(
                     "{:<16} {:<10} {:<9} {:>8} règles  {state}",
                     s.name,
@@ -1088,6 +1193,90 @@ fn lists(store: &mut Store, db: &Path, command: ListsCommand, now: i64) -> CliRe
                     if rolled_back { "  (annulée)" } else { "" }
                 );
             }
+        }
+    }
+    Ok(())
+}
+
+/// Une clé publique donnée en argument : un fichier .pub, ou la ligne en base64.
+fn read_public_key(text: &str) -> Result<PublicKey, Box<dyn Error>> {
+    let path = Path::new(text);
+    let content = if !text.starts_with("RW") && path.is_file() {
+        std::fs::read_to_string(path)?
+    } else {
+        text.to_owned()
+    };
+    Ok(PublicKey::parse(&content).map_err(|e| format!("clé publique : {e}"))?)
+}
+
+fn signature_path(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".minisig");
+    PathBuf::from(name)
+}
+
+fn signature(command: SignatureCommand) -> CliResult {
+    match command {
+        SignatureCommand::Keygen { name } => {
+            let secret_path = name.with_extension("key");
+            let public_path = name.with_extension("pub");
+            for path in [&secret_path, &public_path] {
+                if path.exists() {
+                    return Err(format!("{} existe déjà : rien n'est écrasé", path.display()).into());
+                }
+            }
+            let secret = SecretKey::generate().map_err(|e| format!("générateur aléatoire : {e}"))?;
+            let public = secret.public_key();
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            std::io::Write::write_all(&mut options.open(&secret_path)?, secret.to_file().as_bytes())?;
+            std::fs::write(&public_path, public.to_file())?;
+            println!("{}", public.to_base64());
+            eprintln!(
+                "Clé {} : secrète dans {} (non chiffrée, à garder hors du dépôt, par exemple \
+                 dans un secret de la CI), publique dans {} (la ligne ci-dessus, à diffuser).",
+                public.id(),
+                secret_path.display(),
+                public_path.display()
+            );
+        }
+        SignatureCommand::Sign { file, key } => {
+            let secret = SecretKey::parse(&std::fs::read_to_string(&key)?)
+                .map_err(|e| format!("{} : {e}", key.display()))?;
+            let data = std::fs::read(&file)?;
+            let name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let timestamp = u64::try_from(now()).unwrap_or(0);
+            let signature = secret.sign(&data, &trusted_comment(timestamp, &name))?;
+            let out = signature_path(&file);
+            std::fs::write(&out, signature)?;
+            println!(
+                "{} signé (clé {}) : {}",
+                file.display(),
+                secret.public_key().id(),
+                out.display()
+            );
+        }
+        SignatureCommand::Verify {
+            file,
+            public_key,
+            signature,
+        } => {
+            let key = read_public_key(&public_key)?;
+            let sig_path = signature.unwrap_or_else(|| signature_path(&file));
+            let text =
+                std::fs::read_to_string(&sig_path).map_err(|e| format!("{} : {e}", sig_path.display()))?;
+            let verified = adzero_security::verify(&key, &std::fs::read(&file)?, &text)
+                .map_err(|e| format!("{} : {e}", file.display()))?;
+            println!("{} : signature valide (clé {})", file.display(), key.id());
+            println!("commentaire de confiance : {}", verified.trusted_comment);
         }
     }
     Ok(())

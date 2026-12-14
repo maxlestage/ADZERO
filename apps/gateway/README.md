@@ -22,10 +22,13 @@ rustup target add aarch64-unknown-linux-gnu
 apps/gateway/debian/build.sh arm64          # ou amd64 → target/deb/
 ```
 
-Puis, sur la passerelle :
+Vérifier la signature du paquet (voir
+[signatures](../../documentation/signatures.md)), puis l'installer sur la
+passerelle :
 
 ```sh
-sudo apt install ./adzero_0.9.0_arm64.deb
+minisign -Vm adzero_0.10.0_arm64.deb -p keys/adzero.pub
+sudo apt install ./adzero_0.10.0_arm64.deb
 sudoedit /etc/adzero/adzero.env             # ADZERO_UPSTREAM, obligatoire
 sudo -u adzero adzero lists add pubs https://exemple.org/liste-pubs.txt
 sudo -u adzero adzero lists update

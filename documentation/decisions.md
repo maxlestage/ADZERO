@@ -115,3 +115,20 @@ un service en ligne : rien ne quitte le réseau de la maison (D1).
   dizaines de requêtes par minute au plus : un fil par connexion suffit.
   Corps de taille connue seulement, pas de corps découpé : aucune
   ambiguïté d'analyse possible.
+
+## D7. Signatures : minisign (Ed25519)
+
+- **Un format existant plutôt qu'un format maison.** Le format minisign
+  est court, documenté, et son outil de référence existe partout (Debian,
+  Homebrew) : un éditeur de liste peut signer sans ADZERO, et un
+  administrateur vérifier un paquet sans ADZERO. La CI vérifie les deux sens.
+- **Signatures préhachées seulement** (BLAKE2b-512), l'ancien format est
+  refusé ; vérification stricte d'Ed25519 (clés faibles et signatures non
+  canoniques refusées).
+- **L'heure signée bloque le rejeu.** Une version signée plus tôt que celle
+  en service est refusée. Une signature sans heure est refusée.
+- **Rust pur.** `ed25519-dalek` et `blake2`, sans code C : la même
+  vérification tourne sur la passerelle, sous Android et sous iOS.
+- **La clé se pose sur la passerelle, pas par l'API.** Changer la clé d'une
+  liste est une décision d'administrateur (`adzero lists key`) ; l'API la
+  montre sans permettre de la changer.

@@ -18,6 +18,7 @@ adzero-compatibility = { path = "../crates/adzero-compatibility" }
 adzero-dns = { path = "../crates/adzero-dns" }
 adzero-ffi = { path = "../crates/adzero-ffi" }
 adzero-rules = { path = "../crates/adzero-rules" }
+adzero-security = { path = "../crates/adzero-security" }
 adzero-storage = { path = "../crates/adzero-storage" }
 
 [workspace]
@@ -57,6 +58,13 @@ bench = false
 [[bin]]
 name = "engine"
 path = "fuzz_targets/engine.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "signature"
+path = "fuzz_targets/signature.rs"
 test = false
 doc = false
 bench = false

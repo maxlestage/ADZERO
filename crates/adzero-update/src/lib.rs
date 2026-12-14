@@ -12,6 +12,15 @@
 //! version refusée ne remplace rien : la version en service reste, et le refus
 //! est noté dans le journal de sécurité.
 //!
+//! ## Listes signées
+//!
+//! Une source peut exiger une signature minisign faite avec sa clé publique
+//! ([`ListSource::public_key`], posée par `adzero lists key`). Chaque nouvelle
+//! version est alors accompagnée de `<adresse>.minisig` ([`signature_url`]) :
+//! sans signature valide, ou signée plus tôt que la version en service
+//! (rejeu d'une vieille liste), elle est refusée et la version en service
+//! reste.
+//!
 //! ## Retour arrière
 //!
 //! L'installation est atomique (écriture complète, puis renommage) et la
@@ -25,6 +34,7 @@ use std::io;
 
 use adzero_core::time::UnixSeconds;
 use adzero_rules::{ParsedList, parse_list};
+use adzero_security::{MAX_SIGNATURE_BYTES, PublicKey};
 use adzero_storage::{ListSource, Store, StoreError};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -50,6 +60,17 @@ pub enum Rejection {
         rules: usize,
         /// Lignes écartées.
         skipped: usize,
+    },
+    /// Signature absente du fichier, invalide, d'une autre clé ou sans heure.
+    #[error("signature refusée : {0}")]
+    Signature(String),
+    /// Version signée plus tôt que celle en service : rejeu d'une vieille liste.
+    #[error("signée avant la version en service ({} s plus tôt) : rejeu probable d'une ancienne version", current - signed_at)]
+    Replayed {
+        /// Heure signée de la version téléchargée.
+        signed_at: i64,
+        /// Heure signée de la version en service.
+        current: i64,
     },
     /// Le nombre de règles a chuté de plus de moitié.
     #[error("{after} règles contre {before} dans la version en service : liste probablement tronquée")]
@@ -95,6 +116,51 @@ pub fn validate(bytes: &[u8], previous_rules: u64) -> Result<ParsedList, Rejecti
 /// L'empreinte SHA-256, en hexadécimal.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// L'adresse de la signature d'une liste : `.minisig` ajouté au chemin,
+/// avant les paramètres éventuels.
+pub fn signature_url(url: &str) -> String {
+    match url.find(['?', '#']) {
+        Some(at) => format!("{}.minisig{}", &url[..at], &url[at..]),
+        None => format!("{url}.minisig"),
+    }
+}
+
+/// Vérifie la signature d'une version téléchargée ; renvoie son heure signée.
+/// `Err(Ok(_))` : version refusée ; `Err(Err(_))` : signature introuvable.
+fn check_signature(
+    fetcher: &dyn Fetcher,
+    source: &ListSource,
+    key: &str,
+    bytes: &[u8],
+) -> Result<i64, Result<Rejection, String>> {
+    let key = PublicKey::parse(key).map_err(|e| Err(format!("clé publique de la source : {e}")))?;
+    let signature = match fetcher.fetch(&signature_url(&source.url), None) {
+        Ok(Fetched::Body { bytes, .. }) => bytes,
+        Ok(Fetched::NotModified) => return Err(Err("signature : réponse inattendue".to_owned())),
+        Err(e) => return Err(Err(format!("signature introuvable : {e}"))),
+    };
+    let refuse = |why: String| Err(Ok(Rejection::Signature(why)));
+    if signature.len() > MAX_SIGNATURE_BYTES {
+        return refuse("fichier de signature trop grand".to_owned());
+    }
+    let Ok(signature) = std::str::from_utf8(&signature) else {
+        return refuse("fichier de signature illisible".to_owned());
+    };
+    let verified = match adzero_security::verify(&key, bytes, signature) {
+        Ok(verified) => verified,
+        Err(e) => return refuse(e.to_string()),
+    };
+    let Some(signed_at) = verified.timestamp.and_then(|t| i64::try_from(t).ok()) else {
+        return refuse("heure de signature absente du commentaire de confiance".to_owned());
+    };
+    if let Some(current) = source.signed_at
+        && signed_at < current
+    {
+        return Err(Ok(Rejection::Replayed { signed_at, current }));
+    }
+    Ok(signed_at)
 }
 
 /// Le résultat de la mise à jour d'une source.
@@ -170,21 +236,31 @@ pub fn update(
         store.record_list_check(&source.name, None, now)?;
         return Ok(UpdateOutcome::Unchanged);
     }
+    let reject = |store: &mut Store, rejection: Rejection| -> Result<UpdateOutcome, StoreError> {
+        let message = format!("version refusée : {rejection}");
+        store.record_list_check(&source.name, Some(&message), now)?;
+        store.log_security_event("list-rejected", &format!("{} : {rejection}", source.name), now)?;
+        Ok(UpdateOutcome::Rejected(rejection))
+    };
+    // La signature d'abord : un contenu non authentifié n'est même pas lu.
+    let signed_at = match source.public_key.as_deref() {
+        None => None,
+        Some(key) => match check_signature(fetcher, source, key, &bytes) {
+            Ok(signed_at) => Some(signed_at),
+            Err(Ok(rejection)) => return reject(store, rejection),
+            Err(Err(message)) => return fail(store, message),
+        },
+    };
     let previous_rules = if installed { source.rules } else { 0 };
     let parsed = match validate(&bytes, if force { 0 } else { previous_rules }) {
         Ok(parsed) => parsed,
-        Err(rejection) => {
-            let message = format!("version refusée : {rejection}");
-            store.record_list_check(&source.name, Some(&message), now)?;
-            store.log_security_event("list-rejected", &format!("{} : {rejection}", source.name), now)?;
-            return Ok(UpdateOutcome::Rejected(rejection));
-        }
+        Err(rejection) => return reject(store, rejection),
     };
     if let Err(e) = dir.install(&source.name, &bytes) {
         return fail(store, format!("installation impossible : {e}"));
     }
     let rules = parsed.rules.len() as u64;
-    store.record_list_update(&source.name, &sha256, etag.as_deref(), rules, now)?;
+    store.record_signed_list_update(&source.name, &sha256, etag.as_deref(), rules, signed_at, now)?;
     Ok(UpdateOutcome::Installed {
         rules,
         previous_rules,

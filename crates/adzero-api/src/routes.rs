@@ -412,6 +412,12 @@ fn list_json(s: &ListSource) -> Value {
         "last_checked": s.last_checked,
         "last_updated": s.last_updated,
         "last_error": s.last_error,
+        "signing_key_id": s
+            .public_key
+            .as_deref()
+            .and_then(|k| adzero_security::PublicKey::parse(k).ok())
+            .map(|k| k.id()),
+        "signed_at": s.signed_at,
     })
 }
 

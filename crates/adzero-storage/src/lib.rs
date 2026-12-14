@@ -25,13 +25,14 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use thiserror::Error;
 
 /// La version du schéma que cette version d'ADZERO sait lire.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_initial.sql"),
     include_str!("../migrations/0002_device_address.sql"),
     include_str!("../migrations/0003_list_sources.sql"),
     include_str!("../migrations/0004_api_clients.sql"),
+    include_str!("../migrations/0005_list_signatures.sql"),
 ];
 
 const PAUSED_UNTIL: &str = "protection.paused_until";
@@ -149,6 +150,11 @@ pub struct ListSource {
     pub last_updated: Option<UnixSeconds>,
     /// Erreur de la dernière vérification.
     pub last_error: Option<String>,
+    /// Clé publique minisign (base64) : si elle est donnée, toute nouvelle
+    /// version doit être signée avec elle.
+    pub public_key: Option<String>,
+    /// Heure signée de la version en service (listes signées).
+    pub signed_at: Option<UnixSeconds>,
 }
 
 /// Vérifie un nom de source de liste : 1 à 32 caractères parmi `a-z`, `0-9`, `-`.
@@ -465,6 +471,19 @@ impl Store {
         found(changed, || format!("liste « {name} »"))
     }
 
+    /// Exige (ou n'exige plus, avec `None`) une signature faite avec la clé
+    /// publique `public_key` (base64 minisign, vérifiée par l'appelant) pour
+    /// la source `name`. La version en service n'ayant pas été vérifiée avec
+    /// cette clé, la prochaine mise à jour la retélécharge et la vérifie.
+    pub fn set_list_public_key(&self, name: &str, public_key: Option<&str>) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE list_sources SET public_key = ?2, signed_at = NULL, etag = NULL, sha256 = NULL
+             WHERE name = ?1",
+            params![name, public_key],
+        )?;
+        found(changed, || format!("liste « {name} »"))
+    }
+
     /// Note une vérification de la source `name` : sans changement si
     /// `error` est `None`, échouée sinon.
     pub fn record_list_check(&self, name: &str, error: Option<&str>, now: UnixSeconds) -> Result<()> {
@@ -485,17 +504,32 @@ impl Store {
         rules: u64,
         now: UnixSeconds,
     ) -> Result<()> {
+        self.record_signed_list_update(name, sha256, etag, rules, None, now)
+    }
+
+    /// Comme [`Store::record_list_update`], pour une version dont la
+    /// signature a été vérifiée (`signed_at` : son heure signée).
+    pub fn record_signed_list_update(
+        &mut self,
+        name: &str,
+        sha256: &str,
+        etag: Option<&str>,
+        rules: u64,
+        signed_at: Option<UnixSeconds>,
+        now: UnixSeconds,
+    ) -> Result<()> {
         let tx = self.conn.transaction()?;
         let changed = tx.execute(
             "UPDATE list_sources
-             SET sha256 = ?2, etag = ?3, rules = ?4, last_checked = ?5, last_updated = ?5, last_error = NULL
+             SET sha256 = ?2, etag = ?3, rules = ?4, last_checked = ?5, last_updated = ?5, last_error = NULL,
+                 signed_at = coalesce(?6, signed_at)
              WHERE name = ?1",
-            params![name, sha256, etag, signed(rules), now],
+            params![name, sha256, etag, signed(rules), now, signed_at],
         )?;
         found(changed, || format!("liste « {name} »"))?;
         tx.execute(
-            "INSERT INTO updates (component, version, installed_at, signature_ok) VALUES (?1, ?2, ?3, 0)",
-            params![format!("list:{name}"), sha256, now],
+            "INSERT INTO updates (component, version, installed_at, signature_ok) VALUES (?1, ?2, ?3, ?4)",
+            params![format!("list:{name}"), sha256, now, signed_at.is_some()],
         )?;
         tx.commit()?;
         Ok(())
@@ -520,8 +554,12 @@ impl Store {
              WHERE id = (SELECT max(id) FROM updates WHERE component = ?1 AND rolled_back = 0)",
             [format!("list:{name}")],
         )?;
+        // La version remise en service garde l'état de sa signature.
         tx.execute(
-            "INSERT INTO updates (component, version, installed_at, signature_ok) VALUES (?1, ?2, ?3, 0)",
+            "INSERT INTO updates (component, version, installed_at, signature_ok)
+             VALUES (?1, ?2, ?3, coalesce((SELECT signature_ok FROM updates
+                                           WHERE component = ?1 AND version = ?2
+                                           ORDER BY id DESC LIMIT 1), 0))",
             params![format!("list:{name}"), sha256, now],
         )?;
         tx.commit()?;
@@ -920,7 +958,7 @@ fn found(changed: usize, what: impl FnOnce() -> String) -> Result<()> {
 }
 
 const LIST_SOURCE_COLUMNS: &str = "SELECT name, url, category, enabled, etag, sha256, rules, created_at,
-                                          last_checked, last_updated, last_error
+                                          last_checked, last_updated, last_error, public_key, signed_at
                                    FROM list_sources";
 
 fn list_source_from_row(row: &Row<'_>) -> rusqlite::Result<ListSource> {
@@ -936,6 +974,8 @@ fn list_source_from_row(row: &Row<'_>) -> rusqlite::Result<ListSource> {
         last_checked: row.get(8)?,
         last_updated: row.get(9)?,
         last_error: row.get(10)?,
+        public_key: row.get(11)?,
+        signed_at: row.get(12)?,
     })
 }
 

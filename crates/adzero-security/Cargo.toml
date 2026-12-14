@@ -1,0 +1,19 @@
+[package]
+name = "adzero-security"
+description = "ADZERO SECURITY : signatures Ed25519 au format minisign (listes et paquets signés)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.23"
+blake2 = "0.11"
+ed25519-dalek = "3"
+getrandom.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

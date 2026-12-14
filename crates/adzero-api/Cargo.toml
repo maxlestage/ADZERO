@@ -12,6 +12,7 @@ repository.workspace = true
 adzero-compatibility.workspace = true
 adzero-core.workspace = true
 adzero-rules.workspace = true
+adzero-security.workspace = true
 adzero-storage.workspace = true
 adzero-update = { workspace = true, features = ["http"] }
 getrandom.workspace = true

@@ -5,7 +5,7 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phases 3, 4, 5, 8 et 9 en cours, version 0.9.0.** Le moteur, les règles,
+> **État : phases 3, 4, 5, 8 et 9 en cours, version 0.10.0.** Le moteur, les règles,
 > le centre de compatibilité, le stockage local, la passerelle DNS
 > (`adzero serve`, service systemd), son API et son centre de contrôle HTTPS
 > fonctionnent ; les applications iOS/iPadOS et Android/Android TV sont

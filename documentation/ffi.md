@@ -63,6 +63,7 @@ case .forward: forward(packet)
 | `flush` | à l'arrêt de l'extension ou du service | écrit ce qui reste |
 | `updateLists(fetcher)` | au plus une fois par jour, hors du fil réseau | télécharge par le `ListFetcher` de l'application |
 | `pause`, `allowDomain`, `reportFalsePositive`... | actions de l'utilisateur | prises en compte aussitôt |
+| `setListPublicKey(name, key)` | une fois, pour une liste signée | chaque nouvelle version doit porter une signature minisign valide ([signatures](signatures.md)) ; `ListSourceInfo.signingKeyId` l'indique |
 
 Le moteur ne télécharge rien lui-même : l'application fournit un
 `ListFetcher` (`HttpURLConnection`, `URLSession`), qui suit le proxy et les certificats du

@@ -104,7 +104,7 @@ plateformes, listes, journal de sécurité, déconnexion).
 | GET | `/platforms` | | Catalogue et liste blanche des plateformes |
 | PUT | `/platforms/{slug}/allowlisted` | `{"allowlisted": bool}` | Liste blanche d'une plateforme |
 | GET | `/compatibility` | | Fiches de compatibilité écrites ; toute autre combinaison est `unknown` |
-| GET | `/lists` | | Listes téléchargées et leur état |
+| GET | `/lists` | | Listes téléchargées et leur état ; `signing_key_id` (clé dont la signature est exigée, sinon `null`) et `signed_at` (heure signée de la version en service). La clé se pose sur la passerelle (`adzero lists key`), pas par l'API |
 | POST | `/lists/{name}/update` | `{"force"?}` (facultatif) | Télécharge, valide, installe |
 | POST | `/lists/{name}/rollback` | | Remet la version précédente (409 s'il n'y en a pas) |
 | GET | `/pause` | | État de la pause |

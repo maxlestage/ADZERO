@@ -20,6 +20,8 @@ struct Page {
     status: u16,
     body: Vec<u8>,
     etag: Option<String>,
+    /// Le fichier `.minisig` (404 sans lui).
+    signature: Option<Vec<u8>>,
 }
 
 /// Un petit serveur HTTP/1.1 : une requête par connexion, 304 si l'étiquette
@@ -38,6 +40,7 @@ impl Http {
             status: 200,
             body: Vec::new(),
             etag: None,
+            signature: None,
         }));
         let requests = Arc::new(AtomicUsize::new(0));
         let (shared, count) = (page.clone(), requests.clone());
@@ -46,10 +49,14 @@ impl Http {
                 count.fetch_add(1, Ordering::SeqCst);
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut if_none_match = None;
+                let mut wants_signature = false;
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                         break;
+                    }
+                    if line.starts_with("GET ") && line.contains(".minisig ") {
+                        wants_signature = true;
                     }
                     if let Some((name, value)) = line.split_once(':')
                         && name.eq_ignore_ascii_case("if-none-match")
@@ -59,6 +66,19 @@ impl Http {
                 }
                 let page = shared.lock().unwrap();
                 let mut out = stream;
+                if wants_signature {
+                    let (status, body) = match &page.signature {
+                        Some(body) => (200, body.as_slice()),
+                        None => (404, &b""[..]),
+                    };
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = out.write_all(head.as_bytes());
+                    let _ = out.write_all(body);
+                    continue;
+                }
                 if page.etag.is_some() && page.etag == if_none_match {
                     let _ = out.write_all(
                         b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -87,6 +107,16 @@ impl Http {
             status,
             body,
             etag: etag.map(str::to_owned),
+            signature: None,
+        };
+    }
+
+    fn serve_signed(&self, body: Vec<u8>, signature: Option<String>) {
+        *self.page.lock().unwrap() = Page {
+            status: 200,
+            body,
+            etag: None,
+            signature: signature.map(String::into_bytes),
         };
     }
 
@@ -295,4 +325,89 @@ fn toutes_les_sources_actives() {
     assert_eq!(outcomes.len(), 1);
     assert_eq!(outcomes[0].0, "pubs");
     assert!(!env.dir.current("off").exists());
+}
+
+#[test]
+fn listes_signees() {
+    use adzero_security::{SecretKey, trusted_comment};
+
+    let http = Http::start();
+    let mut env = Env::new("signee", &http.url);
+    let key = SecretKey::generate().unwrap();
+    let other = SecretKey::generate().unwrap();
+    env.store
+        .set_list_public_key("pubs", Some(&key.public_key().to_base64()))
+        .unwrap();
+    let sign =
+        |k: &SecretKey, body: &[u8], at: u64| Some(k.sign(body, &trusted_comment(at, "liste.txt")).unwrap());
+
+    // Sans signature : rien n'est installé.
+    http.serve_signed(list(10), None);
+    assert!(matches!(env.update(false), UpdateOutcome::Failed(e) if e.contains("signature introuvable")));
+    assert!(!env.dir.has_current("pubs"));
+
+    // Signée par une autre clé, ou pour un autre contenu : refusée.
+    http.serve_signed(list(10), sign(&other, &list(10), 1_000));
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Rejected(Rejection::Signature(_))
+    ));
+    http.serve_signed(list(10), sign(&key, &list(11), 1_000));
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Rejected(Rejection::Signature(_))
+    ));
+    // Sans heure signée : refusée (le rejeu ne pourrait pas être détecté).
+    http.serve_signed(list(10), Some(key.sign(&list(10), "file:liste.txt").unwrap()));
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Rejected(Rejection::Signature(_))
+    ));
+    assert!(!env.dir.has_current("pubs"));
+
+    // Bien signée : installée, heure signée gardée, version notée vérifiée.
+    http.serve_signed(list(10), sign(&key, &list(10), 1_000));
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed { rules: 10, .. }
+    ));
+    assert_eq!(
+        env.store.list_source("pubs").unwrap().unwrap().signed_at,
+        Some(1_000)
+    );
+
+    // Une version plus récente, bien signée : installée.
+    http.serve_signed(list(12), sign(&key, &list(12), 2_000));
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed { rules: 12, .. }
+    ));
+
+    // Rejeu de l'ancienne version, pourtant bien signée : refusé.
+    http.serve_signed(list(10), sign(&key, &list(10), 1_000));
+    assert_eq!(
+        env.update(false),
+        UpdateOutcome::Rejected(Rejection::Replayed {
+            signed_at: 1_000,
+            current: 2_000
+        })
+    );
+    assert_eq!(env.current_rules(), 12);
+    let events = env.store.security_events(10).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|(_, _, detail)| detail.contains("avant la version en service"))
+    );
+}
+
+#[test]
+fn adresse_de_la_signature() {
+    use adzero_update::signature_url;
+    assert_eq!(signature_url("https://x.fr/l.txt"), "https://x.fr/l.txt.minisig");
+    assert_eq!(
+        signature_url("https://x.fr/l.txt?v=2"),
+        "https://x.fr/l.txt.minisig?v=2"
+    );
+    assert_eq!(signature_url("https://x.fr/l#a"), "https://x.fr/l.minisig#a");
 }
