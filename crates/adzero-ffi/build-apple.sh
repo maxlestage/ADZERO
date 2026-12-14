@@ -41,4 +41,5 @@ xcodebuild -create-xcframework \
     -library "$out/libadzero_ffi-macos.a" -headers "$out/headers" \
     -output "$out/AdzeroEngineFFI.xcframework"
 cp "$out/swift/AdzeroEngine.swift" "$out/"
+cp licenses/THIRD-PARTY-mobile.txt "$out/THIRD-PARTY.txt"
 echo "$root/$out"

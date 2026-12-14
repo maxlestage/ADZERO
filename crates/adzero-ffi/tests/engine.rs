@@ -298,3 +298,113 @@ fn le_moteur_est_partageable_entre_fils() {
     engine.flush();
     assert_eq!(engine.status().unwrap().statistics.ads_neutralized, 400);
 }
+
+mod tunnel {
+    use super::*;
+    use adzero_dns::tunnel::{UdpFlow, build_udp, parse_udp};
+    use adzero_ffi::{PacketVerdict, tunnel_mtu};
+
+    fn flow() -> UdpFlow {
+        UdpFlow {
+            source: "10.111.222.2".parse().unwrap(),
+            destination: "10.111.222.1".parse().unwrap(),
+            source_port: 40_000,
+            destination_port: 53,
+        }
+    }
+
+    fn ip_query(id: u16, name: &str) -> Vec<u8> {
+        build_udp(&flow(), &query(id, name)).unwrap()
+    }
+
+    /// La réponse du résolveur à `q` : l'adresse 1.2.3.4, plus `padding`
+    /// octets dans un enregistrement TXT.
+    fn upstream_answer(q: &[u8], padding: usize) -> Vec<u8> {
+        let mut r = q.to_vec();
+        r[2] |= 0x80;
+        r[3] = 0x80;
+        r[6..8].copy_from_slice(&2u16.to_be_bytes());
+        r.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4]);
+        r.extend_from_slice(&[0xC0, 12, 0, 16, 0, 1, 0, 0, 0, 60]);
+        r.extend_from_slice(&(padding as u16).to_be_bytes());
+        r.extend(std::iter::repeat_n(b'x', padding));
+        r
+    }
+
+    #[test]
+    fn bloque_dans_le_tunnel() {
+        let dir = scratch("tunnel-bloque");
+        let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+        let PacketVerdict::Respond { packet } = engine.handle_packet(ip_query(9, "x.ads.example.com")) else {
+            panic!("devrait être bloqué");
+        };
+        let reply = parse_udp(&packet).unwrap();
+        assert_eq!(reply.flow, flow().reversed());
+        assert_eq!(&reply.payload[..2], &9u16.to_be_bytes());
+        assert_eq!(&reply.payload[reply.payload.len() - 4..], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn transmet_et_rapporte_la_reponse() {
+        let dir = scratch("tunnel-transmet");
+        let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+        let PacketVerdict::Forward { query: pending } = engine.handle_packet(ip_query(5, "example.com"))
+        else {
+            panic!("devrait être transmis");
+        };
+        let q = pending.payload();
+        assert_eq!(q, query(5, "example.com"));
+
+        let packet = pending.reply(upstream_answer(&q, 0)).unwrap();
+        let reply = parse_udp(&packet).unwrap();
+        assert_eq!(reply.flow, flow().reversed());
+        assert_eq!(reply.payload, upstream_answer(&q, 0).as_slice());
+
+        // Une réponse à une autre requête n'est jamais injectée.
+        assert!(
+            pending
+                .reply(upstream_answer(&query(6, "example.com"), 0))
+                .is_none()
+        );
+        assert!(
+            pending
+                .reply(upstream_answer(&query(5, "autre.example.com"), 0))
+                .is_none()
+        );
+        assert!(pending.reply(vec![1, 2, 3]).is_none());
+
+        // Trop grande pour le tunnel : tronquée, mais rapportée.
+        let big = pending.reply(upstream_answer(&q, 2000)).unwrap();
+        assert!(big.len() <= tunnel_mtu() as usize);
+        let payload = parse_udp(&big).unwrap().payload;
+        assert!(adzero_dns::is_truncated(payload));
+        assert!(adzero_dns::is_response_to(payload, &q));
+
+        let servfail = pending.servfail().unwrap();
+        let payload = parse_udp(&servfail).unwrap().payload;
+        assert_eq!(payload[3] & 0x0F, 2);
+        assert_eq!(&payload[..2], &5u16.to_be_bytes());
+    }
+
+    #[test]
+    fn ignore_ce_qui_n_est_pas_du_dns() {
+        let dir = scratch("tunnel-ignore");
+        let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+        let other_port = UdpFlow {
+            destination_port: 443,
+            ..flow()
+        };
+        let packet = build_udp(&other_port, &query(1, "ads.example.com")).unwrap();
+        assert!(matches!(engine.handle_packet(packet), PacketVerdict::Ignore));
+        assert!(matches!(
+            engine.handle_packet(vec![0x45, 0, 0]),
+            PacketVerdict::Ignore
+        ));
+        // Une requête DNS incomprise est transmise (fail-open).
+        let garbage = build_udp(&flow(), &[1, 2, 3]).unwrap();
+        assert!(matches!(
+            engine.handle_packet(garbage),
+            PacketVerdict::Forward { .. }
+        ));
+    }
+}

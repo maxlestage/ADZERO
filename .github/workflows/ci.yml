@@ -99,6 +99,20 @@ jobs:
           name: adzero-deb
           path: target/deb/*.deb
 
+  licenses:
+    name: Mentions des licences tierces à jour
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      # Une dépendance ajoutée ou mise à jour sans régénérer les mentions, ou
+      # sous une licence absente de about.toml, fait échouer ce contrôle.
+      - run: licenses/generate.sh
+      - run: git diff --exit-code licenses/
+
   ffi-android:
     name: Liaison Kotlin (JVM) et bibliothèques Android
     runs-on: ubuntu-latest
@@ -119,7 +133,7 @@ jobs:
           unzip -q kotlin.zip
       - name: Test Kotlin contre le moteur
         run: KOTLINC="$RUNNER_TEMP/kotlinc/bin/kotlinc" JNA_JAR="$RUNNER_TEMP/jna.jar" crates/adzero-ffi/tests/run-kotlin.sh
-      - name: Bibliothèques Android (arm64-v8a, x86_64)
+      - name: Bibliothèques Android (arm64-v8a, armeabi-v7a, x86_64)
         run: |
           crates/adzero-ffi/build-android.sh
           # Pages de 16 Kio (Android 15 et plus).
@@ -131,6 +145,30 @@ jobs:
         with:
           name: adzero-android
           path: target/android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Application Android (APK, tests unitaires, lint)
+        working-directory: apps/android
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest lintDebug
+      - name: L'APK contient le moteur pour chaque ABI
+        run: |
+          apk=apps/android/app/build/outputs/apk/debug/app-debug.apk
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            unzip -l "$apk" | grep -q "lib/$abi/libadzero_ffi.so"
+            unzip -l "$apk" | grep -q "lib/$abi/libjnidispatch.so"
+          done
+          [ "$(unzip -l "$apk" | grep -c 'lib/.*/libjnidispatch.so')" = 3 ]
+          unzip -l "$apk" | grep -q assets/licenses.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: adzero-apk
+          path: |
+            apps/android/app/build/outputs/apk/debug/*.apk
+            apps/android/app/build/reports/
 
   ffi-apple:
     name: Liaison Swift et XCFramework (iOS, macOS)

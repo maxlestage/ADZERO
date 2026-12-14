@@ -22,7 +22,7 @@ fun query(id: Int, name: String): ByteArray {
     return packet.toByteArray()
 }
 
-/** Le téléchargeur de l'application (OkHttp dans la vraie application). */
+/** Un téléchargeur factice (HttpsListFetcher dans l'application). */
 class FakeFetcher(var body: ByteArray) : ListFetcher {
     val urls = mutableListOf<String>()
     override fun fetch(url: String, etag: String?): FetchResult {
@@ -75,6 +75,7 @@ fun main() {
         check(status.protectionActive, "protection active")
         check(status.statistics.adsNeutralized == 3uL, "trois blocages : ${status.statistics}")
         check(!compatibility("netflix", "android-tv").verified, "rien de promis")
+        tunnel(engine)
         println("Kotlin : moteur ADZERO ${version()} OK")
     }
 }

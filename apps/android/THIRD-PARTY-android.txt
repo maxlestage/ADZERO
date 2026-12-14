@@ -1,0 +1,7 @@
+COMPOSANTS PROPRES À L'APPLICATION ANDROID
+
+- JNA (Java Native Access) 5.17.0 : Apache-2.0 (au choix avec LGPL-2.1 ;
+  ADZERO l'utilise sous Apache-2.0). https://github.com/java-native-access/jna
+- Bibliothèque standard Kotlin : Apache-2.0. https://github.com/JetBrains/kotlin
+
+Le texte de la licence Apache 2.0 figure dans les mentions ci-dessus.

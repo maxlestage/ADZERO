@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bouclier stylisé : un disque barré d'un zéro. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#1E3A5F"
+        android:pathData="M24,2 L42,9 L42,22 C42,34 34,42 24,46 C14,42 6,34 6,22 L6,9 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:pathData="M24,13 C29,13 31,18 31,23 C31,28 29,33 24,33 C19,33 17,28 17,23 C17,18 19,13 24,13 Z M18,31 L30,15" />
+</vector>

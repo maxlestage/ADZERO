@@ -18,13 +18,15 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-rules` | `Domain`, `parse_list`, `RuleSet` |
 | `crates/adzero-compatibility` | `Matrix` ; référentiel dans `data/compatibility.toml` |
 | `crates/adzero-storage` | `Store` (SQLite) ; schéma dans `migrations/` |
-| `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage ; aucune entrée/sortie |
+| `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage, paquets IP/UDP du tunnel (`tunnel`) ; aucune entrée/sortie |
 | `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement) ; tests avec vraies sockets |
 | `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir` ; tests contre un serveur HTTP local |
 | `crates/adzero-api` | `Api::handle` (sans réseau, testable), `serve` (tiny_http, local seulement) ; référence dans `documentation/api.md` |
 | `crates/adzero-ffi` | `Engine` exporté par UniFFI ; tests Rust, Kotlin (`tests/run-kotlin.sh`) et Swift (`tests/run-swift.sh`) ; guide dans `documentation/ffi.md` |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
 | `apps/gateway` | service systemd, configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI |
+| `apps/android` | application Android et Android TV (`VpnService` DNS seul, Gradle, sans AndroidX) ; aucune décision en Kotlin |
+| `licenses/` | mentions des composants tiers, générées par `licenses/generate.sh` (cargo-about) ; la CI vérifie qu'elles sont à jour |
 | `documentation/` | décisions verrouillées, feuille de route |
 
 ## Règles

@@ -19,6 +19,8 @@
 //! de cache est courte ([`BLOCK_TTL`]) pour qu'une exception ajoutée par
 //! l'utilisateur prenne effet vite.
 
+pub mod tunnel;
+
 use adzero_rules::{Domain, DomainError};
 use thiserror::Error;
 
@@ -200,6 +202,24 @@ pub fn servfail(packet: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// La réponse `response` à `query` réduite à son en-tête et à sa question,
+/// avec le drapeau « tronqué » : quand la réponse complète ne tient pas dans
+/// le tunnel, le client sait qu'elle existe et peut la redemander autrement.
+/// `None` si `response` n'a pas d'en-tête.
+pub fn truncated(query: &[u8], response: &[u8]) -> Option<Vec<u8>> {
+    if response.len() < HEADER_LEN {
+        return None;
+    }
+    let question = parse_query(query).map(|q| q.question).unwrap_or(&[]);
+    let mut out = Vec::with_capacity(HEADER_LEN + question.len());
+    header(&mut out, u16_at(response, 0), u16_at(response, 2) | FLAG_TC, 0);
+    if question.is_empty() {
+        out[4..6].copy_from_slice(&0u16.to_be_bytes());
+    }
+    out.extend_from_slice(question);
+    Some(out)
+}
+
 /// Vrai si `response` répond à la requête `query` : même identifiant, drapeau
 /// de réponse, et même question (casse ignorée).
 pub fn is_response_to(response: &[u8], query: &[u8]) -> bool {
@@ -253,6 +273,7 @@ pub fn build_query(id: u16, name: &str, qtype: u16) -> Vec<u8> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -348,5 +369,19 @@ mod tests {
         let upper = build_query(5, "A.EXAMPLE.COM", qtype::A);
         assert!(is_response_to(&blocked_response(&parse(&upper)), &packet));
         assert!(!is_truncated(&r));
+    }
+
+    #[test]
+    fn reponse_tronquee() {
+        let query = build_query(7, "example.com", qtype::A);
+        let mut response = query.clone();
+        response[2] |= 0x80;
+        response.extend_from_slice(&[0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4]);
+        response[6..8].copy_from_slice(&1u16.to_be_bytes());
+        let small = truncated(&query, &response).unwrap();
+        assert!(is_truncated(&small));
+        assert!(is_response_to(&small, &query));
+        assert_eq!(small.len(), query.len());
+        assert!(truncated(&query, &[0; 4]).is_none());
     }
 }

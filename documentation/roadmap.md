@@ -8,7 +8,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | 1. ADZERO CORE | Architecture Rust, types, décision, configuration, stockage | **Livrée (0.1.0)** |
 | 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | **Livrée (0.2.0, mises à jour des listes en 0.3.0)** |
 | 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0) ; mesures sur le matériel de référence à faire |
-| 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | Moteur lié à Kotlin (0.6.0) ; adaptateur `VpnService` à faire |
+| 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | Moteur lié à Kotlin (0.6.0), application `VpnService` (0.7.0) ; essais sur appareils réels à faire |
 | 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | Moteur lié à Swift, XCFramework iOS (0.6.0) ; Network Extension et tvOS à faire |
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
 | 7. ADZERO AI | Modèles locaux, réduction des faux positifs | À faire |
@@ -29,6 +29,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 | `adzero-network` | 0.2.0 | Serveur DNS UDP/TCP, filtre, maintenance (lots, rechargement, purge) |
 | `adzero-update` | 0.3.0 | Mise à jour des listes : téléchargement, validation, installation atomique, retour arrière |
 | `adzero-ffi` | 0.6.0 | Le moteur pour Kotlin et Swift (UniFFI), bibliothèques Android et XCFramework ([guide](ffi.md)) |
+| `apps/android` | 0.7.0 | Application Android et Android TV : VPN local DNS seul, VPN permanent ([guide](../apps/android/README.md)) |
 | `adzero-api` | 0.4.0 | API HTTP/JSON locale, authentifiée par jeton ([référence](api.md)) |
 
 ## Mesures (objectifs du §11)
@@ -55,10 +56,15 @@ la CI.
 1. **Passerelle de référence** : choisir le matériel (Raspberry Pi 4 ou 5,
    mini-PC), y installer le paquet et refaire les mesures du §11. Le binaire
    `arm64` n'a tourné qu'en émulation.
-2. **Adaptateurs natifs** (phases 4-5), sur `adzero-ffi` livré en 0.6.0 :
-   `VpnService` (Android, Android TV), puis Network Extension (iOS, iPadOS) ;
-   tvOS demande une chaîne Rust nightly. Mesurer la mémoire sur l'appareil
-   (limite des Network Extension).
+2. **Android sur appareils réels** (phase 4) : l'application est construite
+   et testée hors appareil (JVM, moteur réel, paquets du noyau Linux) ; il
+   reste à l'essayer sur un téléphone et un téléviseur (Android 7 à 16,
+   32 et 64 bits), dont le VPN permanent, la bascule Wi-Fi/données et l'IPv6,
+   puis à mesurer mémoire et batterie.
+3. **Network Extension** (phase 5, iOS, iPadOS) : même découpage, les paquets
+   IP étant déjà traités par le moteur (`handlePacket`) ; tvOS demande une
+   chaîne Rust nightly. Mesurer la mémoire sur l'appareil (limite des
+   Network Extension).
 
 ## Crates prévues ensuite
 

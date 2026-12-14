@@ -2,6 +2,9 @@
 [bindings.kotlin]
 package_name = "adzero.engine"
 cdylib_name = "adzero_ffi"
+# Android 7 à 12 (API 24 à 32) n'ont ni java.lang.ref.Cleaner ni
+# Reference.reachabilityFence : nettoyeur JNA et barrière par volatile.
+java_8_compatible = true
 
 [bindings.swift]
 module_name = "AdzeroEngine"

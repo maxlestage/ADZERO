@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bannière Android TV (320 × 180). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="VectorRaster"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <path android:fillColor="#1E3A5F" android:pathData="M0,0 H320 V180 H0 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="10"
+        android:pathData="M160,40 C185,40 195,65 195,90 C195,115 185,140 160,140 C135,140 125,115 125,90 C125,65 135,40 160,40 Z M130,130 L190,50" />
+</vector>

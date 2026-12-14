@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">ADZERO</string>
+
+    <string name="state_off">Protection désactivée.</string>
+    <string name="state_on">Protection active : les requêtes DNS publicitaires et de suivi sont bloquées.</string>
+    <string name="state_paused">Protection en pause jusqu’à %1$s.</string>
+    <string name="state_inactive">Tunnel actif, aucune liste chargée : rien n’est bloqué.</string>
+    <string name="engine_error">Le moteur n’a pas pu démarrer : %1$s</string>
+    <string name="private_dns_warning">Le DNS privé est réglé sur un fournisseur précis : Android lui envoie les requêtes directement et ADZERO ne peut rien filtrer. Réglez le DNS privé sur « Automatique » ou « Désactivé » pour utiliser ADZERO.</string>
+    <string name="vpn_refused">Autorisation refusée : ADZERO a besoin du VPN local pour filtrer le DNS.</string>
+
+    <string name="enable">Activer la protection</string>
+    <string name="disable">Désactiver la protection</string>
+    <string name="pause">Pause 30 min</string>
+    <string name="resume">Reprendre</string>
+    <string name="statistics">Publicités détectées : %1$d · neutralisées : %2$d\nTraqueurs bloqués : %3$d · échecs : %4$d\nTemps gagné estimé : %5$d min</string>
+
+    <string name="section_lists">Listes</string>
+    <string name="no_lists">Aucune liste. Ajoutez une liste de domaines (format hosts ou une adresse par ligne).</string>
+    <string name="list_line">%1$s (%2$s) — %3$s — mise à jour : %4$s</string>
+    <plurals name="rules">
+        <item quantity="one">%d règle</item>
+        <item quantity="many">%d règles</item>
+        <item quantity="other">%d règles</item>
+    </plurals>
+    <string name="list_disabled">désactivée</string>
+    <string name="list_error">Dernière erreur : %1$s</string>
+    <string name="list_enable">Activer</string>
+    <string name="list_disable">Désactiver</string>
+    <string name="list_rollback">Version précédente</string>
+    <string name="list_name">Nom de la liste</string>
+    <string name="list_url">Adresse https:// de la liste</string>
+    <string name="list_missing">Indiquez un nom et une adresse.</string>
+    <string name="list_added">Liste ajoutée : lancez une mise à jour pour la télécharger.</string>
+    <string name="kind_ads">Publicités</string>
+    <string name="kind_trackers">Traqueurs</string>
+    <string name="add_list">Ajouter</string>
+    <string name="update_lists">Mettre à jour</string>
+    <string name="updating">Mise à jour des listes…</string>
+    <string name="update_installed">installée (%1$s)</string>
+    <string name="update_unchanged">inchangée</string>
+    <string name="update_rejected">refusée : %1$s</string>
+    <string name="update_failed">échec : %1$s</string>
+    <string name="never">jamais</string>
+
+    <string name="section_detections">Dernières détections</string>
+    <string name="no_detections">Aucune détection récente.</string>
+    <string name="detection_line">%1$s — %2$s (confiance %3$d %%) — %4$s</string>
+    <string name="false_positive">Signaler un faux positif</string>
+    <string name="allowed_after_report">%1$s est désormais autorisé.</string>
+
+    <string name="section_allowed">Domaines autorisés</string>
+    <string name="no_allowed">Aucun domaine autorisé manuellement.</string>
+    <string name="domain">exemple.fr</string>
+    <string name="allow">Autoriser</string>
+    <string name="remove">Retirer</string>
+
+    <string name="licenses">Licences</string>
+    <string name="about">ADZERO %1$s — logiciel propriétaire. Filtrage DNS uniquement : les publicités insérées dans les flux vidéo ne sont pas supprimées.</string>
+</resources>

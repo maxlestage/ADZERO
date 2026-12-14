@@ -24,6 +24,7 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 adzero-compatibility.workspace = true
 adzero-core.workspace = true
+adzero-dns.workspace = true
 adzero-network.workspace = true
 adzero-rules.workspace = true
 adzero-storage.workspace = true

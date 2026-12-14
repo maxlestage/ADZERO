@@ -1,0 +1,25 @@
+MENTIONS DES LOGICIELS TIERS — ADZERO
+
+ADZERO est un logiciel propriétaire (voir LICENSE). Il contient les
+composants libres ci-dessous, chacun sous sa propre licence, reproduite
+intégralement.
+
+Les composants sous MPL-2.0 (UniFFI, dans les bibliothèques Android et
+Apple) sont utilisés sans modification ; leur code source est disponible à
+l'adresse indiquée pour chacun et sur https://crates.io/crates/uniffi.
+
+== Composants ==
+{{#each crates}}
+- {{package.name}} {{package.version}} : {{license}}{{#if package.repository}} ({{package.repository}}){{/if}}
+{{/each}}
+
+== Textes des licences ==
+{{#each licenses}}
+
+------------------------------------------------------------------------
+{{name}} — utilisée par :
+{{#each used_by}}  {{crate.name}} {{crate.version}}
+{{/each}}
+------------------------------------------------------------------------
+{{text}}
+{{/each}}

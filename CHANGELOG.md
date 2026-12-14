@@ -1,5 +1,32 @@
 # Journal des modifications
 
+## 0.7.0 — phase 4 : application Android
+
+- `apps/android` : application Android et Android TV (API 24+, ABI
+  `arm64-v8a`, `armeabi-v7a`, `x86_64`). VPN local qui ne route que
+  l'adresse DNS virtuelle : le reste du trafic n'est pas touché. Résolveurs
+  du réseau suivis (`LinkProperties`), transmission par socket protégée,
+  SERVFAIL si le résolveur se tait, VPN permanent, maintenance toutes les
+  5 s, listes revérifiées chaque jour. Écran : état, pause, listes,
+  détections, faux positifs, domaines autorisés, licences ; avertissement
+  quand le DNS privé strict empêche le filtrage. Aucune donnée sauvegardée
+  dans le nuage.
+- `adzero-dns::tunnel` : lecture et écriture des paquets IPv4/IPv6 + UDP
+  (sommes de contrôle RFC 1071), fragments refusés ; `truncated` : réponse
+  tronquée (bit TC). Paquets vérifiés contre le noyau Linux (interface TUN).
+- `adzero-ffi` : `Engine.handlePacket` (`Respond`, `Forward`, `Ignore`) et
+  `PendingQuery` — une réponse du résolveur n'est réinjectée que si elle
+  répond à la requête (identifiant, question) ; trop grande pour le tunnel,
+  elle est tronquée. Liaisons Kotlin sans `Cleaner` ni
+  `reachabilityFence` (absents avant Android 13 et 9).
+- Bibliothèque Android `armeabi-v7a` ajoutée (téléviseurs 32 bits).
+- Mentions des composants tiers (`licenses/`, cargo-about) livrées avec le
+  paquet Debian, les bibliothèques mobiles et l'application ; la CI vérifie
+  qu'elles sont à jour.
+- CI : construction de l'APK, tests unitaires et lint Android ; le test
+  Kotlin fait passer de vrais paquets IP par le moteur et le code de
+  transmission de l'application.
+
 ## 0.6.0 — moteur pour Android et Apple, licence
 
 - `adzero-ffi` : le moteur lié à Kotlin et Swift (UniFFI 0.33) — requêtes

@@ -1,0 +1,22 @@
+# Licences acceptées pour les dépendances (cargo-about). Une dépendance sous
+# une autre licence fait échouer la génération : à examiner avant de
+# l'ajouter (ADZERO est propriétaire, pas de copyleft fort).
+accepted = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+# Les crates du projet lui-même ne sont pas des tiers.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

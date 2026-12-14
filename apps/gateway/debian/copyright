@@ -14,3 +14,6 @@ License: proprietary
  dérivées.
  .
  Le logiciel est fourni « en l'état », sans garantie d'aucune sorte.
+ .
+ Les composants libres inclus et leurs licences sont listés dans
+ /usr/share/doc/adzero/THIRD-PARTY.txt.

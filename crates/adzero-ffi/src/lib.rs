@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use adzero_compatibility::Matrix;
 use adzero_core::time::now;
 use adzero_core::{DeviceKind, Statistics as CoreStatistics};
+use adzero_dns::tunnel::{UdpFlow, build_udp, parse_udp};
 use adzero_network::{Evaluation, FilterHandle, ListFile, Maintenance, MaintenanceError};
 use adzero_rules::{Domain, ListCategory};
 use adzero_storage::{Store, StoreError};
@@ -45,6 +46,11 @@ uniffi::setup_scaffolding!();
 const QUEUE: usize = 10_000;
 /// Intervalle de purge de l'historique détaillé.
 const PURGE_EVERY: Duration = Duration::from_secs(86_400);
+/// MTU de l'interface du tunnel. Une réponse plus grande est renvoyée
+/// tronquée (drapeau TC) plutôt que perdue.
+const TUNNEL_MTU: usize = 1500;
+/// Port DNS.
+const DNS_PORT: u16 = 53;
 
 // ---- Erreurs ---------------------------------------------------------------
 
@@ -505,6 +511,30 @@ impl Engine {
         }))
     }
 
+    /// Ce qu'il faut faire d'un paquet IP lu dans le tunnel de cet appareil
+    /// (`VpnService`, Packet Tunnel). Le tunnel ne reçoit que le trafic vers
+    /// l'adresse DNS virtuelle d'ADZERO.
+    pub fn handle_packet(&self, packet: Vec<u8>) -> PacketVerdict {
+        let Some(datagram) = parse_udp(&packet) else {
+            return PacketVerdict::Ignore;
+        };
+        if datagram.flow.destination_port != DNS_PORT {
+            return PacketVerdict::Ignore;
+        }
+        match self.handle_dns(datagram.payload.to_vec(), None) {
+            DnsVerdict::Respond { packet: answer } => match build_udp(&datagram.flow.reversed(), &answer) {
+                Some(packet) => PacketVerdict::Respond { packet },
+                None => PacketVerdict::Ignore,
+            },
+            DnsVerdict::Forward => PacketVerdict::Forward {
+                query: Arc::new(PendingQuery {
+                    flow: datagram.flow,
+                    query: datagram.payload.to_vec(),
+                }),
+            },
+        }
+    }
+
     /// Ce qu'il faut faire de la requête DNS `packet`, émise par `client`
     /// (adresse IP de l'appareil du réseau ; `None` pour cet appareil).
     ///
@@ -732,6 +762,72 @@ impl Engine {
         // pleine, la détection est perdue, pas la réponse.
         let _ = self.records.try_send(record);
     }
+}
+
+// ---- Tunnel ------------------------------------------------------------------
+
+/// Ce que l'adaptateur doit faire d'un paquet lu dans le tunnel.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum PacketVerdict {
+    /// Écrire ce paquet dans le tunnel (réponse de blocage).
+    Respond {
+        /// Le paquet IP complet.
+        packet: Vec<u8>,
+    },
+    /// Envoyer `query.payload()` au résolveur du système par une socket
+    /// protégée, puis écrire `query.reply(réponse)` dans le tunnel (ou
+    /// `query.servfail()` si le résolveur ne répond pas).
+    Forward {
+        /// La requête en attente.
+        query: Arc<PendingQuery>,
+    },
+    /// Rien à faire (pas une requête DNS sur UDP).
+    Ignore,
+}
+
+/// Une requête DNS transmise au résolveur du système, en attente de réponse.
+#[derive(Debug, uniffi::Object)]
+pub struct PendingQuery {
+    flow: UdpFlow,
+    query: Vec<u8>,
+}
+
+#[uniffi::export]
+impl PendingQuery {
+    /// La requête DNS à envoyer au résolveur.
+    pub fn payload(&self) -> Vec<u8> {
+        self.query.clone()
+    }
+
+    /// Le paquet IP qui rapporte `response` à l'application. `None` si
+    /// `response` ne répond pas à cette requête (identifiant ou question
+    /// différents) : une réponse étrangère n'est jamais injectée. Une
+    /// réponse trop grande pour le tunnel est renvoyée tronquée.
+    pub fn reply(&self, response: Vec<u8>) -> Option<Vec<u8>> {
+        if !adzero_dns::is_response_to(&response, &self.query) {
+            return None;
+        }
+        let packet = build_udp(&self.flow.reversed(), &response)?;
+        if packet.len() <= TUNNEL_MTU {
+            return Some(packet);
+        }
+        build_udp(
+            &self.flow.reversed(),
+            &adzero_dns::truncated(&self.query, &response)?,
+        )
+    }
+
+    /// Le paquet IP d'une réponse SERVFAIL (résolveur injoignable) : le
+    /// système réessaie aussitôt au lieu d'attendre.
+    pub fn servfail(&self) -> Option<Vec<u8>> {
+        build_udp(&self.flow.reversed(), &adzero_dns::servfail(&self.query)?)
+    }
+}
+
+/// MTU à donner à l'interface du tunnel.
+#[uniffi::export]
+pub fn tunnel_mtu() -> u32 {
+    TUNNEL_MTU as u32
 }
 
 // ---- Fonctions libres --------------------------------------------------------

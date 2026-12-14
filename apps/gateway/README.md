@@ -25,7 +25,7 @@ apps/gateway/debian/build.sh arm64          # ou amd64 → target/deb/
 Puis, sur la passerelle :
 
 ```sh
-sudo apt install ./adzero_0.5.0_arm64.deb
+sudo apt install ./adzero_0.7.0_arm64.deb
 sudoedit /etc/adzero/adzero.env             # ADZERO_UPSTREAM, obligatoire
 sudo -u adzero adzero lists add pubs https://exemple.org/liste-pubs.txt
 sudo -u adzero adzero lists update
