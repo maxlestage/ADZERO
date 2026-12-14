@@ -126,8 +126,8 @@ jobs:
       - name: Kotlin et JNA (empreintes vérifiées)
         run: |
           cd "$RUNNER_TEMP"
-          curl -sSfL -o kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip
-          curl -sSfL -o jna.jar https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar
+          curl -sSfL --retry 6 --retry-delay 15 -o kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v2.2.21/kotlin-compiler-2.2.21.zip
+          curl -sSfL --retry 6 --retry-delay 15 -o jna.jar https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar
           echo "$KOTLIN_SHA256  kotlin.zip" | sha256sum -c
           echo "$JNA_SHA256  jna.jar" | sha256sum -c
           unzip -q kotlin.zip
