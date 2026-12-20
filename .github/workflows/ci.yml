@@ -142,6 +142,11 @@ jobs:
           sudo -u adzero adzero api clients | grep CI
           # Listes recommandées ajoutées d'office au premier démarrage.
           [ "$(sudo -u adzero adzero lists catalog | grep -c ' ajoutée$')" -ge 30 ]
+          # Diagnostic : le service et le résolveur amont répondent, l'horloge est juste.
+          doctor=$(sudo -u adzero adzero doctor --json || true)
+          echo "$doctor"
+          echo "$doctor" | python3 -c 'import json,sys; d={c["id"]:c["level"] for c in json.load(sys.stdin)["checks"]}; assert all(d[k]=="ok" for k in ("listen","upstream","clock","protection")), d'
+          sudo -u adzero adzero doctor || true
           # Mise à jour automatique : minuteur actif ; puis une version 99.0.0,
           # signée par une clé jetable et servie en local, est installée sans
           # rien demander, après le refus d'un paquet falsifié.

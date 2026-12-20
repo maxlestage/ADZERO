@@ -39,6 +39,7 @@ pub(crate) fn route(api: &mut Api, request: &Request<'_>, now: i64, caller: Call
         ("PATCH", ["devices", id]) => update_device(api, id, request.body),
         ("DELETE", ["devices", id]) => remove_device(api, id),
         ("GET", ["network", "clients"]) => network_clients(api),
+        ("GET", ["diagnostics"]) => diagnostics(api, now),
         ("GET", ["detections"]) => detections(api, request.query),
         ("POST", ["detections", id, "false-positive"]) => false_positive(api, id, now),
         ("GET", ["allowlist"]) => allowlist(api),
@@ -74,6 +75,7 @@ fn known(path: &[&str]) -> bool {
             | ["devices" | "allowlist", _]
             | ["detections", _, "false-positive"]
             | ["network", "clients"]
+            | ["diagnostics"]
             | ["platforms", _, "allowlisted"]
             | ["lists", _, "update" | "rollback"]
     )
@@ -141,6 +143,25 @@ fn device_json(d: &Device) -> Value {
         "created_at": d.created_at,
         "last_sync_at": d.last_sync_at,
     })
+}
+
+/// Le diagnostic de la passerelle tel que la base le permet ; les sondes
+/// réseau (résolveur amont, écoute) sont faites par `adzero doctor`.
+fn diagnostics(api: &Api, now: i64) -> Result<Response> {
+    use adzero_network::doctor::{Level, store_checks};
+    let mut checks = store_checks(&api.store, now)?;
+    checks.sort_by_key(|c| std::cmp::Reverse(c.level));
+    let count = |level| checks.iter().filter(|c| c.level == level).count();
+    Ok(Response::ok(json!({
+        "errors": count(Level::Error),
+        "warnings": count(Level::Warning),
+        "checks": checks.iter().map(|c| json!({
+            "id": c.id,
+            "level": c.level.as_str(),
+            "summary": c.summary,
+            "remedy": c.remedy,
+        })).collect::<Vec<_>>(),
+    })))
 }
 
 /// Les appareils vus sur le réseau, avec un nom et un type suggérés pour les

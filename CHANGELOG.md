@@ -1,5 +1,24 @@
 # Journal des modifications
 
+## 0.13.0 — diagnostic et guide de l'utilisateur
+
+- **`adzero doctor`** : vérifie l'horloge, la protection, les listes
+  (absentes, jamais téléchargées, en échec, trop vieilles ; listes locales
+  comprises), le résolveur amont et la passerelle elle-même (requête DNS
+  réelle), les appareils qui l'utilisent (le routeur est-il réglé ?) et la
+  mise à jour automatique ; pour chaque problème, quoi faire. `--json` pour
+  l'assistance ; code de sortie non nul s'il y a un problème à corriger.
+  Lit `/etc/adzero/adzero.env` pour ce qui n'est pas donné.
+- API : `GET /diagnostics` ; centre de contrôle : Réglages → Diagnostic.
+- CI : le diagnostic confirme sur le service installé que la passerelle et
+  le résolveur amont répondent.
+- **Guide de l'utilisateur** ([documentation/guide.md](documentation/guide.md)),
+  installé avec le paquet : passerelle ou application, installation,
+  réglage du routeur, vérification, faux positifs, vie privée,
+  désinstallation, assistance.
+- **Feuille de route** réécrite : chantiers réseau et audiovisuel, ce
+  qu'ADZERO peut faire selon le type de publicité, priorités.
+
 ## 0.12.0 — appareils du réseau
 
 - **Découverte des appareils** (passerelle) : chaque appareil du réseau

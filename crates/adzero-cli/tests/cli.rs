@@ -457,3 +457,31 @@ fn appareils_vus_sur_le_reseau() {
     let db = Db::new("vus");
     assert!(db.ok(&["device", "discovered"]).contains("Aucun appareil vu"));
 }
+
+#[test]
+fn diagnostic() {
+    let db = Db::new("doctor");
+    let none = "/inexistant/adzero.env";
+    let out = db.fails(&["doctor", "--config", none, "--listen", "127.0.0.1:9"]);
+    assert!(out.contains("problème(s) à corriger"), "{out}");
+    let report = db.run(&["doctor", "--config", none, "--listen", "127.0.0.1:9", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    let ids: Vec<&str> = json["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    for id in [
+        "clock",
+        "protection",
+        "lists",
+        "network",
+        "upstream",
+        "listen",
+        "upgrade",
+    ] {
+        assert!(ids.contains(&id), "{id} absent : {ids:?}");
+    }
+    assert!(json["errors"].as_u64().unwrap() >= 2);
+}

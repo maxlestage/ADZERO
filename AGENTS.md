@@ -19,7 +19,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-compatibility` | `Matrix` ; référentiel dans `data/compatibility.toml` |
 | `crates/adzero-storage` | `Store` (SQLite) ; schéma dans `migrations/` |
 | `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage, paquets IP/UDP du tunnel (`tunnel`), requêtes et réponses PTR (`reverse`) ; aucune entrée/sortie |
-| `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement), `discovery` (appareils du réseau : journal des clients, table ARP, noms par DNS inverse) ; tests avec vraies sockets |
+| `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement), `discovery` (appareils du réseau : journal des clients, table ARP, noms par DNS inverse), `doctor` (diagnostic) ; tests avec vraies sockets |
 | `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir`, listes signées ; catalogue des listes recommandées (`catalog.toml`, `add_catalog`) ; `release` (mise à jour signée du logiciel) ; tests contre un serveur HTTP local |
 | `crates/adzero-security` | signatures minisign (Ed25519) : `PublicKey`, `SecretKey`, `verify` ; tests d'interopérabilité avec l'outil `minisign` ; guide dans `documentation/signatures.md` |
 | `crates/adzero-api` | `Api::handle` (sans réseau, testable) ; `http` (serveur HTTP/1.1 minimal, TLS rustls) ; `serve` (local) et `serve_control` (HTTPS, réseau local) ; `certs` (autorité limitée au réseau local, profil iOS) ; centre de contrôle dans `control/` (inclus dans le binaire) ; tests Rust et `tests/control-ui.js` (Playwright, vraie passerelle) ; référence dans `documentation/api.md` |
@@ -34,7 +34,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `keys/` | clés **publiques** seulement (`adzero.pub`) |
 | `deny.toml` | audit des dépendances (cargo-deny) : failles connues, licences, sources ; `.github/workflows/audit.yml` |
 | `licenses/` | mentions des composants tiers, générées par `licenses/generate.sh` (cargo-about) ; la CI vérifie qu'elles sont à jour |
-| `documentation/` | décisions verrouillées, feuille de route |
+| `documentation/` | décisions verrouillées, feuille de route, guide de l'utilisateur (`guide.md`) |
 
 ## Règles
 

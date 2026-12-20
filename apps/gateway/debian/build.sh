@@ -45,6 +45,7 @@ fi
 install -D -m 0644 "$here/adzero.env" "$stage/etc/adzero/adzero.env"
 install -D -m 0644 "$here/README.md" "$stage/usr/share/doc/adzero/README.md"
 install -D -m 0644 "$root/documentation/api.md" "$stage/usr/share/doc/adzero/api.md"
+install -D -m 0644 "$root/documentation/guide.md" "$stage/usr/share/doc/adzero/guide.md"
 install -D -m 0644 "$here/debian/copyright" "$stage/usr/share/doc/adzero/copyright"
 install -D -m 0644 "$root/licenses/THIRD-PARTY-gateway.txt" "$stage/usr/share/doc/adzero/THIRD-PARTY.txt"
 gzip -9n -c "$root/CHANGELOG.md" > "$stage/usr/share/doc/adzero/CHANGELOG.md.gz"

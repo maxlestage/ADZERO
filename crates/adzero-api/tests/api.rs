@@ -468,3 +468,20 @@ fn appareils_vus_sur_le_reseau() {
     assert_eq!(linked["device"], device["id"]);
     assert_eq!(h.call("POST", "/api/v1/network/clients", None).status, 405);
 }
+
+#[test]
+fn diagnostic() {
+    let mut h = Harness::new("diagnostic");
+    let d = h.ok("GET", "/api/v1/diagnostics", None);
+    let checks = d["checks"].as_array().unwrap();
+    let lists = checks.iter().find(|c| c["id"] == "lists").unwrap();
+    assert_eq!(lists["level"], "error");
+    assert!(lists["remedy"].as_str().unwrap().contains("adzero lists"));
+    assert_eq!(d["errors"], 1);
+    assert_eq!(checks[0]["level"], "error", "les problèmes d'abord");
+    assert!(
+        checks
+            .iter()
+            .any(|c| c["id"] == "clock" && c["level"] == "ok" && c["remedy"].is_null())
+    );
+}

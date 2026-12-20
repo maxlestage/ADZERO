@@ -553,10 +553,22 @@ function listItem(l) {
       h("button", { type: "button", class: "link", "aria-label": `Version précédente de ${l.name}`, onclick: rollback }, "Revenir")));
 }
 
+/** Une vérification du diagnostic : constat, et quoi faire s'il y a lieu. */
+function diagnosticItem(c) {
+  const badge = { ok: ["badge", "ok"], warning: ["badge warn", "à surveiller"], error: ["badge no", "à corriger"] }[c.level];
+  return h("li", { class: `diagnostic ${c.level}` },
+    h("div", { class: "grow" },
+      h("div", { class: "title" }, c.summary),
+      c.remedy ? h("div", { class: "sub" }, c.remedy) : null),
+    h("span", { class: badge[0] }, badge[1]));
+}
+
 async function loadSettings() {
-  const [allow, platforms, lists, events, status] = await Promise.all([
+  const [allow, platforms, lists, events, status, diagnostics] = await Promise.all([
     read("/allowlist"), read("/platforms"), read("/lists"), read("/security-events?limit=20"), read("/status"),
+    read("/diagnostics"),
   ]);
+  $("diagnostics").replaceChildren(...diagnostics.data.checks.map(diagnosticItem));
   $("allowlist").replaceChildren(...(allow.data.domains.length ? allow.data.domains.map(allowItem) : [emptyItem("Aucun domaine autorisé.")]));
   $("platforms").replaceChildren(...platforms.data.platforms.map(platformItem));
   $("lists").replaceChildren(...(lists.data.lists.length
@@ -566,7 +578,7 @@ async function loadSettings() {
     ? events.data.events.map((e) => h("li", {}, h("div", { class: "grow" }, h("div", { class: "title" }, e.detail), h("div", { class: "sub" }, `${e.kind} · ${ago(e.at)}`))))
     : [emptyItem("Rien à signaler.")]));
   $("version").textContent = status.data.version;
-  return allow.stale || platforms.stale || lists.stale || events.stale;
+  return allow.stale || platforms.stale || lists.stale || events.stale || diagnostics.stale;
 }
 
 $("allow-form").addEventListener("submit", (event) => {

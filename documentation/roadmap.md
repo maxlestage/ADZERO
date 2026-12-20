@@ -30,14 +30,14 @@ d'autre (D5).
 |---|---|---|
 | 1. ADZERO CORE | Architecture Rust, types, décision, configuration, stockage | **Livrée (0.1.0)** |
 | 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | **Livrée** (0.2.0 ; mises à jour des listes 0.3.0 ; catalogue de tous les pays 0.11.0) |
-| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0), appareils du réseau découverts et déclarés d'un geste (0.12.0), diagnostic `adzero doctor` (0.13.0, en cours) ; mesures sur le matériel de référence à faire |
+| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0), appareils du réseau découverts et déclarés d'un geste (0.12.0), diagnostic `adzero doctor` (0.13.0) ; mesures sur le matériel de référence à faire |
 | 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | Moteur lié à Kotlin (0.6.0), application `VpnService` (0.7.0), catalogue ajouté d'office (0.11.0) ; **essais sur appareils réels à faire** |
 | 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | Moteur lié à Swift, XCFramework iOS (0.6.0), application iOS et iPadOS avec Network Extension (0.8.0) ; **essais sur appareils réels et tvOS à faire** |
 | 6. ADZERO DETECTOR | Détection et classification des événements publicitaires accessibles ; adaptateurs par plateforme | À faire |
 | 7. ADZERO AI | Modèles locaux : classification, réduction des faux positifs | À faire |
 | 8. ADZERO CONTROL CENTER | Tableau de bord, gestion centralisée, synchronisation | Centre de contrôle web installable, HTTPS sur le réseau local, appareils appairés (0.8.0) ; appareils vus sur le réseau (0.12.0) ; tableau de bord multi-appareils et synchronisation avec les applications à faire |
 | 9. ADZERO SECURITY | Audit, mises à jour signées, charge, stabilité 72 h | Audit des dépendances et fuzzing (0.9.0), listes et paquets signés (0.10.0), mise à jour automatique et signée de la passerelle (0.11.0) ; création de la clé d'ADZERO et 72 h sur la passerelle de référence à faire |
-| 10. ADZERO RELEASE | Documentation, publication, abonnements, assistance | Commencée : diagnostic et guide utilisateur (0.13.0, en cours) ; première publication signée, magasins d'applications, abonnements à faire |
+| 10. ADZERO RELEASE | Documentation, publication, abonnements, assistance | Commencée : diagnostic et guide de l'utilisateur (0.13.0) ; première publication signée, magasins d'applications, abonnements à faire |
 
 ## Priorités
 
@@ -76,9 +76,9 @@ ce qui existe déjà.
    proposer le déblocage. Existe : signalement manuel d'un faux positif
    (historique, centre de contrôle, applications).
 6. **Diagnostic automatique des incompatibilités** (phases 3 et 10).
-   En cours : `adzero doctor` (horloge, résolveur amont, passerelle qui
-   répond, listes, routeur réglé, mises à jour) et sa carte dans le centre de
-   contrôle. Ensuite : diagnostic par plateforme et par appareil.
+   Livré en 0.13.0 : `adzero doctor` (horloge, résolveur amont, passerelle
+   qui répond, listes, routeur réglé, mises à jour) et sa carte dans le
+   centre de contrôle. Ensuite : diagnostic par plateforme et par appareil.
 7. **Tableau de bord multi-appareils** (phase 8, `adzero-sync`) : la
    passerelle et les applications d'un même foyer dans un seul tableau de
    bord ; synchronisation facultative et chiffrée, sans cloud obligatoire
@@ -102,7 +102,8 @@ ce qui existe déjà.
 
 12. Créer la clé de signature d'ADZERO et publier la première version signée
     (voir [signatures](signatures.md) et [mises à jour](mises-a-jour.md)).
-13. Guide utilisateur (en cours), puis App Store et Google Play.
+13. Guide de l'utilisateur ([guide](guide.md), 0.13.0), puis App Store et
+    Google Play.
 14. Abonnements : modèle à décider (le cahier des charges n'impose aucun
     compte ni aucun cloud pour la protection de base).
 

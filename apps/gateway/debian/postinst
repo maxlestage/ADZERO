@@ -32,7 +32,8 @@ Les listes recommandées (publicités du monde entier et de chaque région)
 sont ajoutées et téléchargées au premier démarrage : adzero lists catalog.
 Le logiciel se met à jour seul chaque jour (paquets signés).
 
-Guide : /usr/share/doc/adzero/README.md
+Vérifier ensuite : sudo -u adzero adzero doctor
+Guide : /usr/share/doc/adzero/guide.md
 MESSAGE
     fi
 fi

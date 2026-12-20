@@ -92,6 +92,19 @@ son adresse dans le routeur puis :
 sudo -u adzero adzero device add "Salon" --kind tizen --address 192.168.1.20
 ```
 
+## Diagnostic
+
+```sh
+sudo -u adzero adzero doctor          # ce qui va, ce qui ne va pas, quoi faire
+sudo -u adzero adzero doctor --json   # à joindre à une demande d'assistance
+```
+
+Vérifie l'horloge, la protection, les listes, le résolveur amont, la
+passerelle elle-même (elle répond-elle ?), les appareils qui l'utilisent
+(le routeur est-il réglé ?) et la mise à jour automatique. Le centre de
+contrôle en montre la partie qui ne demande pas de sonde réseau (Réglages →
+Diagnostic). Guide pour l'utilisateur : [guide](../../documentation/guide.md).
+
 ## Appareils du réseau
 
 La passerelle note les appareils du réseau local qui l'interrogent : leur

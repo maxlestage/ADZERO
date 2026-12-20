@@ -18,6 +18,7 @@
 //! documentation recommande de garder le routeur comme DNS secondaire.
 
 pub mod discovery;
+pub mod doctor;
 mod filter;
 mod maintenance;
 mod server;

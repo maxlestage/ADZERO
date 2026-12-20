@@ -97,12 +97,37 @@ enum Command {
     /// API locale (HTTP/JSON), centre de contrôle et appareils appairés.
     #[command(subcommand)]
     Api(ApiCommand),
+    /// Diagnostic de la passerelle : ce qui va, ce qui ne va pas, et quoi
+    /// faire (à joindre à une demande d'assistance avec --json).
+    Doctor(DoctorArgs),
     /// Signatures minisign : clés, signature et vérification de listes ou de paquets.
     #[command(subcommand)]
     Signature(SignatureCommand),
     /// Met à jour le logiciel de la passerelle (paquet Debian signé), sans
     /// rien demander : lancé chaque jour par adzero-upgrade.timer.
     Upgrade(UpgradeArgs),
+}
+
+#[derive(clap::Args)]
+struct DoctorArgs {
+    /// Résolveur amont à vérifier (sinon ADZERO_UPSTREAM, ou le fichier de configuration).
+    #[arg(long, env = "ADZERO_UPSTREAM", value_parser = parse_dns_server)]
+    upstream: Option<SocketAddr>,
+    /// Adresse d'écoute de la passerelle (sinon ADZERO_LISTEN, le fichier de
+    /// configuration, ou 0.0.0.0:53).
+    #[arg(long, env = "ADZERO_LISTEN")]
+    listen: Option<SocketAddr>,
+    /// Fichier de configuration du service, lu pour ce qui n'est pas donné.
+    #[arg(
+        long,
+        env = "ADZERO_ENV_FILE",
+        default_value = "/etc/adzero/adzero.env",
+        value_name = "FICHIER"
+    )]
+    config: PathBuf,
+    /// Résultat en JSON (pour l'assistance).
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -475,6 +500,7 @@ fn run(cli: Cli) -> CliResult {
         // Traitées avant l'ouverture de la base (voir plus haut).
         Command::Signature(command) => signature(command)?,
         Command::Upgrade(args) => upgrade(args)?,
+        Command::Doctor(args) => doctor(&store, args, now)?,
         Command::FalsePositive { id } => match store.report_false_positive(id, now)? {
             Some(domain) => println!("{domain} est sur la liste blanche : il ne sera plus bloqué."),
             None => println!("La détection {id} n'avait rien bloqué : rien à restaurer."),
@@ -1032,6 +1058,10 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
         return Err("le résolveur amont ne peut pas être ADZERO lui-même".into());
     }
     let dir = lists_dir(db)?;
+    store.set_setting(
+        adzero_network::doctor::LOCAL_LISTS_SETTING,
+        &(ads.len() + trackers.len()).to_string(),
+    )?;
     let mut lists: Vec<ListFile> = ads
         .into_iter()
         .map(|path| ListFile {
@@ -1546,5 +1576,165 @@ fn upgrade(args: UpgradeArgs) -> CliResult {
     let _ = std::fs::remove_dir_all(&dir);
     result.map_err(|e| format!("mise à jour vers {version} : {e} ; la version {current} reste"))?;
     println!("Mis à jour : {current} → {version}.");
+    Ok(())
+}
+
+/// Les variables d'un fichier `CLÉ=valeur` (celui du service systemd).
+fn read_env_file(path: &Path) -> std::collections::HashMap<String, String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.trim().to_owned(), v.trim().trim_matches('"').to_owned()))
+        .collect()
+}
+
+/// La mise à jour automatique du logiciel : clé publique, réglage, minuteur.
+fn upgrade_check(env: &std::collections::HashMap<String, String>) -> adzero_network::doctor::Check {
+    use adzero_network::doctor::{Check, Level};
+    let problem = |summary: &str, remedy: &str| Check {
+        id: "upgrade",
+        level: Level::Warning,
+        summary: summary.to_owned(),
+        remedy: Some(remedy.to_owned()),
+    };
+    let off = std::env::var("ADZERO_AUTO_UPGRADE")
+        .ok()
+        .or_else(|| env.get("ADZERO_AUTO_UPGRADE").cloned())
+        .is_some_and(|v| {
+            matches!(
+                v.to_ascii_lowercase().as_str(),
+                "0" | "false" | "no" | "non" | "off"
+            )
+        });
+    let key = std::env::var("ADZERO_UPGRADE_KEY")
+        .ok()
+        .or_else(|| env.get("ADZERO_UPGRADE_KEY").cloned())
+        .unwrap_or_else(|| "/usr/share/adzero/adzero.pub".to_owned());
+    let has_key = key.starts_with("RW") || Path::new(&key).is_file();
+    let timer = Path::new("/run/systemd/system").is_dir().then(|| {
+        std::process::Command::new("systemctl")
+            .args(["is-enabled", "--quiet", "adzero-upgrade.timer"])
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    if off {
+        problem(
+            "La mise à jour automatique du logiciel est coupée (ADZERO_AUTO_UPGRADE=0).",
+            "La rétablir : retirer ADZERO_AUTO_UPGRADE=0 de /etc/adzero/adzero.env.",
+        )
+    } else if !has_key {
+        problem(
+            "La mise à jour automatique est inactive : aucune clé publique pour vérifier les nouvelles versions.",
+            "Installer un paquet publié par ADZERO (il contient la clé) ; voir documentation/mises-a-jour.md.",
+        )
+    } else if timer == Some(false) {
+        problem(
+            "Le minuteur de mise à jour automatique n'est pas activé.",
+            "L'activer : sudo systemctl enable --now adzero-upgrade.timer",
+        )
+    } else {
+        Check {
+            id: "upgrade",
+            level: Level::Ok,
+            summary: "La mise à jour automatique du logiciel est active (paquets signés).".to_owned(),
+            remedy: None,
+        }
+    }
+}
+
+fn doctor(store: &Store, args: DoctorArgs, now: i64) -> CliResult {
+    use adzero_network::doctor::{Level, dns_checks, store_checks};
+
+    let env = read_env_file(&args.config);
+    let upstream = args
+        .upstream
+        .or_else(|| env.get("ADZERO_UPSTREAM").and_then(|v| parse_dns_server(v).ok()));
+    let listen = args
+        .listen
+        .or_else(|| env.get("ADZERO_LISTEN").and_then(|v| v.parse().ok()))
+        .unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], 53)));
+    let mut checks = store_checks(store, now)?;
+    // Listes locales du service (ADZERO_ADS, ADZERO_TRACKERS) : elles comptent aussi.
+    let local: Vec<String> = ["ADZERO_ADS", "ADZERO_TRACKERS"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok().or_else(|| env.get(*k).cloned()))
+        .flat_map(|v| {
+            v.split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    if let Some(lists) = checks
+        .iter_mut()
+        .find(|c| c.id == "lists" && c.summary.starts_with("Aucune liste"))
+        && !local.is_empty()
+    {
+        let missing: Vec<&String> = local.iter().filter(|p| !Path::new(p).is_file()).collect();
+        *lists = if missing.is_empty() {
+            adzero_network::doctor::Check {
+                id: "lists",
+                level: Level::Ok,
+                summary: format!("Listes locales : {}.", local.join(", ")),
+                remedy: None,
+            }
+        } else {
+            adzero_network::doctor::Check {
+                id: "lists",
+                level: Level::Error,
+                summary: format!(
+                    "Listes locales introuvables : {}.",
+                    missing.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ")
+                ),
+                remedy: Some("Corriger ADZERO_ADS / ADZERO_TRACKERS dans /etc/adzero/adzero.env".to_owned()),
+            }
+        };
+    }
+    checks.extend(dns_checks(upstream, listen, Duration::from_secs(2)));
+    checks.push(upgrade_check(&env));
+    checks.sort_by_key(|c| std::cmp::Reverse(c.level));
+    let errors = checks.iter().filter(|c| c.level == Level::Error).count();
+    let warnings = checks.iter().filter(|c| c.level == Level::Warning).count();
+    if args.json {
+        let json = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "at": now,
+            "errors": errors,
+            "warnings": warnings,
+            "checks": checks.iter().map(|c| serde_json::json!({
+                "id": c.id,
+                "level": c.level.as_str(),
+                "summary": c.summary,
+                "remedy": c.remedy,
+            })).collect::<Vec<_>>(),
+        });
+        println!("{}", serde_json::to_string_pretty(&json)?);
+    } else {
+        println!("ADZERO {} — diagnostic\n", env!("CARGO_PKG_VERSION"));
+        for c in &checks {
+            let mark = match c.level {
+                Level::Ok => "✓",
+                Level::Warning => "!",
+                Level::Error => "✗",
+            };
+            println!("  {mark} {}", c.summary);
+            if let Some(remedy) = &c.remedy {
+                println!("      → {remedy}");
+            }
+        }
+        println!();
+        match (errors, warnings) {
+            (0, 0) => println!("Tout va bien."),
+            (0, w) => println!("Fonctionne ; {w} point(s) à surveiller."),
+            (e, w) => println!("{e} problème(s) à corriger, {w} point(s) à surveiller."),
+        }
+    }
+    if errors > 0 {
+        return Err(format!("{errors} problème(s) à corriger").into());
+    }
     Ok(())
 }
