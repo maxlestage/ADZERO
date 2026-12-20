@@ -11,7 +11,7 @@ vérifier avec lui comme avec `adzero` (la CI vérifie les deux sens).
 | Quoi | Signé par | Vérifié par |
 |---|---|---|
 | Une liste de filtrage dont la source exige une clé | l'éditeur de la liste (`adzero signature sign` ou `minisign -S`) | la passerelle et les applications, à chaque mise à jour |
-| Les paquets Debian de la passerelle | la CI, avec le secret `ADZERO_SIGNING_KEY` | l'administrateur, avant `apt install` (`minisign -Vm` ou `adzero signature verify`) |
+| Les paquets Debian de la passerelle et leur manifeste (`latest.json`) | le workflow Publication, avec le secret `ADZERO_SIGNING_KEY` | la passerelle elle-même avant toute mise à jour automatique ([mises à jour](mises-a-jour.md)) ; l'administrateur avant `apt install` |
 
 Les applications iOS et Android sont signées par les magasins d'applications
 (App Store, Google Play) : rien à ajouter.
@@ -78,7 +78,7 @@ prochaine mise à jour.
 ## Vérifier un paquet
 
 ```sh
-minisign -Vm adzero_0.10.0_arm64.deb -p keys/adzero.pub
+minisign -Vm adzero_0.11.0_arm64.deb -p keys/adzero.pub
 # ou, avec une passerelle déjà installée :
-adzero signature verify adzero_0.10.0_arm64.deb --public-key keys/adzero.pub
+adzero signature verify adzero_0.11.0_arm64.deb --public-key keys/adzero.pub
 ```

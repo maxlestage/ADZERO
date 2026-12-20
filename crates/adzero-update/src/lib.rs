@@ -8,7 +8,12 @@
 //! Avant d'être installée, une version téléchargée est lue et validée
 //! ([`validate`]) : texte UTF-8, au moins une règle, pas plus de lignes
 //! illisibles que de règles (une page d'erreur HTML est refusée), et pas de
-//! chute brutale du nombre de règles (une liste tronquée est refusée). Une
+//! chute brutale du nombre de règles (une liste tronquée est refusée).
+//!
+//! Une liste Adblock (en-tête `[Adblock ...]` ou `! Title:`) est faite
+//! surtout de règles pour le navigateur (cosmétiques, chemins, options),
+//! qu'un filtre DNS ne peut pas appliquer : ses lignes écartées ne comptent
+//! pas comme illisibles. Seules ses règles de domaine entier servent. Une
 //! version refusée ne remplace rien : la version en service reste, et le refus
 //! est noté dans le journal de sécurité.
 //!
@@ -27,8 +32,10 @@
 //! version précédente est gardée à côté ; [`rollback`] la remet en service.
 //! La passerelle relit les fichiers modifiés d'elle-même.
 
+mod catalog;
 mod fetch;
 mod files;
+pub mod release;
 
 use std::io;
 
@@ -39,6 +46,7 @@ use adzero_storage::{ListSource, Store, StoreError};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+pub use catalog::{CatalogList, OFFERED_SETTING, Profile, add_catalog, catalog};
 #[cfg(feature = "http")]
 pub use fetch::HttpFetcher;
 pub use fetch::{Fetched, Fetcher, MAX_LIST_BYTES, check_url};
@@ -97,7 +105,7 @@ pub fn validate(bytes: &[u8], previous_rules: u64) -> Result<ParsedList, Rejecti
     if rules == 0 {
         return Err(Rejection::Empty);
     }
-    if parsed.skipped.len() > rules {
+    if !is_adblock(text) && parsed.skipped.len() > rules {
         return Err(Rejection::Unreadable {
             rules,
             skipped: parsed.skipped.len(),
@@ -111,6 +119,26 @@ pub fn validate(bytes: &[u8], previous_rules: u64) -> Result<ParsedList, Rejecti
         });
     }
     Ok(parsed)
+}
+
+/// Une liste au format Adblock : son en-tête le dit (première ligne
+/// `[Adblock ...]`, ou un champ `! Title:` parmi les premières lignes). Une
+/// page d'erreur HTML n'en a pas.
+fn is_adblock(text: &str) -> bool {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else {
+        return false;
+    };
+    if first.starts_with("[Adblock") || first.starts_with("[uBlock") || first.starts_with("[AdGuard") {
+        return true;
+    }
+    std::iter::once(first)
+        .chain(lines.take(40))
+        .take_while(|l| l.starts_with('!') || l.starts_with('['))
+        .any(|l| {
+            l.strip_prefix('!')
+                .is_some_and(|f| f.trim_start().starts_with("Title:"))
+        })
 }
 
 /// L'empreinte SHA-256, en hexadécimal.
@@ -344,6 +372,25 @@ mod tests {
         );
         let bom = [b"\xef\xbb\xbf".as_slice(), &list(3)].concat();
         assert!(validate(&bom, 0).is_ok());
+
+        // Liste Adblock régionale : surtout des règles de navigateur ; seules
+        // ses règles de domaine servent, le reste n'est pas « illisible ».
+        let adblock = "[Adblock Plus 2.0]\n! Title: Liste régionale\n##.pub\nexemple.fr##.bandeau\n\
+                       /ads/banner.\n||pub.exemple.fr^$third-party\n||regie.exemple.fr^\n";
+        assert_eq!(validate(adblock.as_bytes(), 0).map(|p| p.rules.len()), Ok(1));
+        let titled = "! Title: Liste\n! Version: 1\n##.pub\n##.bandeau\n||regie.exemple.fr^\n";
+        assert!(validate(titled.as_bytes(), 0).is_ok());
+        // Sans règle de domaine, elle reste refusée.
+        assert_eq!(
+            validate(b"[Adblock Plus 2.0]\n##.pub\n", 0),
+            Err(Rejection::Empty)
+        );
+        // Le titre doit être dans l'en-tête : une page qui le cite plus loin n'en est pas une.
+        let page = "<html>\n<body>\n! Title: x\nads.example.com\n</body>\n</html>\n";
+        assert!(matches!(
+            validate(page.as_bytes(), 0),
+            Err(Rejection::Unreadable { .. })
+        ));
     }
 
     #[test]

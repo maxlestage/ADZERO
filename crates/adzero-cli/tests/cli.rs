@@ -17,6 +17,8 @@ impl Db {
 
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_adzero"))
+            // Pas de téléchargement du catalogue pendant les essais.
+            .env("ADZERO_CATALOG", "0")
             .arg("--db")
             .arg(self.0.join("adzero.db"))
             .args(args)
@@ -149,6 +151,8 @@ fn serve_bloque_et_historise() {
     let upstream = silent.local_addr().unwrap().to_string();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        // Pas de téléchargement du catalogue pendant les essais.
+        .env("ADZERO_CATALOG", "0")
         .arg("--db")
         .arg(db.0.join("adzero.db"))
         .args([
@@ -319,6 +323,8 @@ fn serve_avec_une_liste_telechargee() {
     let upstream = silent.local_addr().unwrap().to_string();
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        // Pas de téléchargement du catalogue pendant les essais.
+        .env("ADZERO_CATALOG", "0")
         .arg("--db")
         .arg(db.0.join("adzero.db"))
         .args(["serve", "--listen", "127.0.0.1:0", "--upstream", &upstream])
@@ -393,6 +399,8 @@ fn serve_avec_l_api_locale() {
     );
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        // Pas de téléchargement du catalogue pendant les essais.
+        .env("ADZERO_CATALOG", "0")
         .arg("--db")
         .arg(db.0.join("adzero.db"))
         .args([

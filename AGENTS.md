@@ -20,12 +20,12 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-storage` | `Store` (SQLite) ; schéma dans `migrations/` |
 | `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage, paquets IP/UDP du tunnel (`tunnel`) ; aucune entrée/sortie |
 | `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement) ; tests avec vraies sockets |
-| `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir`, listes signées ; tests contre un serveur HTTP local |
+| `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir`, listes signées ; catalogue des listes recommandées (`catalog.toml`, `add_catalog`) ; `release` (mise à jour signée du logiciel) ; tests contre un serveur HTTP local |
 | `crates/adzero-security` | signatures minisign (Ed25519) : `PublicKey`, `SecretKey`, `verify` ; tests d'interopérabilité avec l'outil `minisign` ; guide dans `documentation/signatures.md` |
 | `crates/adzero-api` | `Api::handle` (sans réseau, testable) ; `http` (serveur HTTP/1.1 minimal, TLS rustls) ; `serve` (local) et `serve_control` (HTTPS, réseau local) ; `certs` (autorité limitée au réseau local, profil iOS) ; centre de contrôle dans `control/` (inclus dans le binaire) ; tests Rust et `tests/control-ui.js` (Playwright, vraie passerelle) ; référence dans `documentation/api.md` |
 | `crates/adzero-ffi` | `Engine` exporté par UniFFI ; tests Rust, Kotlin (`tests/run-kotlin.sh`) et Swift (`tests/run-swift.sh`) ; guide dans `documentation/ffi.md` |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
-| `apps/gateway` | service systemd, configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI |
+| `apps/gateway` | service systemd, mise à jour automatique (`adzero-upgrade.timer`), configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI (mise à jour comprise) |
 | `apps/android` | application Android et Android TV (`VpnService` DNS seul, Gradle, sans AndroidX) ; aucune décision en Kotlin |
 | `apps/ios` | application iOS et iPadOS (Network Extension DNS seul) : projet XcodeGen (`generate.sh`), `AdzeroKit` (paquet Swift testé par `swift test`) ; aucune décision en Swift |
 | `site/` | site public en PWA (HTML, CSS, un script et un service worker, aucune ressource extérieure), publié sur GitHub Pages par `.github/workflows/pages.yml` ; `site/build.sh` le construit et le vérifie, `site/test.js` l'essaie dans Chromium |
@@ -69,5 +69,12 @@ Tout ce que la CI exécute doit passer avant de terminer.
   plus tôt que celle en service est refusée. Aucune clé secrète dans le
   dépôt (secret `ADZERO_SIGNING_KEY` de la CI) ; la clé de
   `crates/adzero-security/tests/fixtures` ne sert qu'aux essais.
+- **Catalogue.** Une liste n'entre dans `catalog.toml` qu'après avoir été
+  téléchargée et lue (`adzero rules lint`) : il lui faut des règles de
+  domaine entier. Profil `mobile` : rester vers 100 000 domaines au total.
+  Une liste retirée par l'utilisateur n'est jamais remise.
+- **Mises à jour du logiciel.** Manifeste et paquet signés, version
+  strictement plus récente, sinon rien n'est installé. Pas de clé publique
+  dans le paquet : mise à jour inactive, jamais « sans vérification ».
 - **Entrées du réseau.** Tout analyseur d'octets venus de l'extérieur a sa
   cible de fuzzing (`fuzz/`) ; une nouvelle dépendance passe `cargo deny check`.

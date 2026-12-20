@@ -1,0 +1,90 @@
+name: Publication
+
+# Publie une version de la passerelle sur GitHub Releases, là où les
+# passerelles cherchent chaque jour une nouvelle version
+# (adzero-upgrade.timer) : paquets Debian amd64 et arm64, leurs signatures,
+# et le manifeste signé latest.json.
+#
+#   git tag v0.11.0 && git push origin v0.11.0
+#
+# Exige la clé : secret ADZERO_SIGNING_KEY et clé publique keys/adzero.pub
+# (voir documentation/signatures.md). Sans elle, rien n'est publié : une
+# passerelle n'installe que ce qu'elle peut vérifier.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publication
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Paquets signés et manifeste
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version et clé
+        env:
+          ADZERO_SIGNING_KEY: ${{ secrets.ADZERO_SIGNING_KEY }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "étiquette $GITHUB_REF_NAME, version $version dans Cargo.toml"; exit 1; }
+          [ -n "$ADZERO_SIGNING_KEY" ] || { echo "secret ADZERO_SIGNING_KEY absent : rien n'est publié"; exit 1; }
+          [ -f keys/adzero.pub ] || { echo "keys/adzero.pub absent : rien n'est publié"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+      - name: Outils (zig, lintian, minisign)
+        run: |
+          pip install ziglang
+          sudo apt-get update -q && sudo apt-get install -y -q lintian minisign
+      - name: Paquets
+        run: |
+          apps/gateway/debian/build.sh amd64
+          apps/gateway/debian/build.sh arm64
+          lintian --fail-on error target/deb/*.deb
+          # La clé publique est dans le paquet : la passerelle vérifiera les suivants.
+          dpkg-deb -c "target/deb/adzero_${VERSION}_amd64.deb" | grep -q usr/share/adzero/adzero.pub
+      - name: Signatures et manifeste
+        env:
+          ADZERO_SIGNING_KEY: ${{ secrets.ADZERO_SIGNING_KEY }}
+        run: |
+          bin=target/x86_64-unknown-linux-gnu/release/adzero
+          key="$RUNNER_TEMP/signature.key"
+          ( umask 077; printf '%s\n' "$ADZERO_SIGNING_KEY" > "$key" )
+          cd target/deb
+          python3 - "$VERSION" > latest.json <<'PY'
+          import hashlib, json, sys
+          version = sys.argv[1]
+          packages = {}
+          for arch in ("amd64", "arm64"):
+              name = f"adzero_{version}_{arch}.deb"
+              packages[arch] = {"file": name, "sha256": hashlib.sha256(open(name, "rb").read()).hexdigest()}
+          print(json.dumps({"version": version, "packages": packages}, indent=2))
+          PY
+          for f in adzero_"${VERSION}"_amd64.deb adzero_"${VERSION}"_arm64.deb latest.json; do
+            "../../$bin" signature sign "$f" --key "$key"
+            minisign -Vm "$f" -p ../../keys/adzero.pub
+          done
+          rm -f "$key"
+      - name: Notes
+        run: |
+          awk -v v="## $VERSION" 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "ADZERO $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            target/deb/adzero_"${VERSION}"_amd64.deb target/deb/adzero_"${VERSION}"_amd64.deb.minisig \
+            target/deb/adzero_"${VERSION}"_arm64.deb target/deb/adzero_"${VERSION}"_arm64.deb.minisig \
+            target/deb/latest.json target/deb/latest.json.minisig

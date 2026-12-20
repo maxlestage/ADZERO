@@ -25,7 +25,12 @@ enum Shared {
     /// Le moteur, sur la base commune. L'application et l'extension ont chacune
     /// le leur : l'extension relit la configuration toutes les 5 secondes.
     static func openEngine() throws -> Engine {
-        try Engine(config: EngineConfig(database: databaseURL().path, bundledLists: []))
+        let engine = try Engine(config: EngineConfig(database: databaseURL().path, bundledLists: []))
+        // Listes recommandées (publicités du monde entier et de chaque région) :
+        // ajoutées sans rien demander, téléchargées à la prochaine mise à jour ;
+        // une liste retirée n'est pas remise.
+        _ = try? engine.addCatalogLists()
+        return engine
     }
 }
 

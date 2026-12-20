@@ -132,3 +132,23 @@ un service en ligne : rien ne quitte le réseau de la maison (D1).
 - **La clé se pose sur la passerelle, pas par l'API.** Changer la clé d'une
   liste est une décision d'administrateur (`adzero lists key`) ; l'API la
   montre sans permettre de la changer.
+
+## D8. Mises à jour silencieuses, listes de tous les pays d'office
+
+- **Rien à demander, tout à vérifier.** Les mises à jour (listes et
+  logiciel) s'installent sans question à l'utilisateur, mais jamais sans
+  signature valide ni vers une version plus ancienne. Le journal de
+  sécurité garde la trace de chaque changement de version.
+- **Le logiciel des téléphones passe par les magasins.** iOS et Android
+  n'autorisent pas une application à se remplacer elle-même ; les mises à
+  jour automatiques de l'App Store et de Google Play sont le seul chemin
+  silencieux.
+- **Catalogue d'office, choix respecté.** Les listes recommandées sont
+  ajoutées sans rien demander ; une liste retirée par l'utilisateur ne
+  revient pas.
+- **Deux profils.** La passerelle prend les listes complètes ; les
+  téléphones une version allégée (≈ 100 000 domaines), la mémoire d'une
+  Network Extension iOS étant limitée.
+- **Listes Adblock acceptées pour leurs domaines.** Une liste régionale
+  faite pour les navigateurs n'est plus refusée à cause de ses règles
+  cosmétiques : son en-tête Adblock la distingue d'une page d'erreur.

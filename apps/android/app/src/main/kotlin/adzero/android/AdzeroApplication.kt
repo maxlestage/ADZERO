@@ -25,6 +25,10 @@ class AdzeroApplication : Application() {
         cached?.let { return it }
         return try {
             Engine(EngineConfig(File(filesDir, "adzero.db").path, emptyList())).also {
+                // Listes recommandées (publicités du monde entier et de chaque
+                // région) : ajoutées sans rien demander, téléchargées à la
+                // prochaine mise à jour ; une liste retirée n'est pas remise.
+                runCatching { it.addCatalogLists() }
                 cached = it
                 engineError = null
             }

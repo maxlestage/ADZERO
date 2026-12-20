@@ -11,6 +11,12 @@ if [ "$1" = configure ]; then
         # version (la base est migrée au démarrage).
         deb-systemd-invoke try-restart adzero.service >/dev/null || true
     fi
+    # Mise à jour automatique du logiciel : chaque jour, sans rien demander
+    # (ADZERO_AUTO_UPGRADE=0 dans /etc/adzero/adzero.env pour la couper).
+    deb-systemd-helper enable adzero-upgrade.timer >/dev/null || true
+    if [ -d /run/systemd/system ]; then
+        deb-systemd-invoke start adzero-upgrade.timer >/dev/null || true
+    fi
 
     if [ -z "$2" ]; then
         cat <<'MESSAGE'
@@ -19,11 +25,12 @@ ADZERO est installé, mais pas démarré : il faut d'abord le configurer.
 
   1. Résolveur amont (le routeur, par exemple) dans /etc/adzero/adzero.env :
        sudoedit /etc/adzero/adzero.env
-  2. Une liste de filtrage :
-       sudo -u adzero adzero lists add pubs https://exemple.org/liste.txt
-       sudo -u adzero adzero lists update
-  3. Démarrage :
+  2. Démarrage :
        sudo systemctl enable --now adzero
+
+Les listes recommandées (publicités du monde entier et de chaque région)
+sont ajoutées et téléchargées au premier démarrage : adzero lists catalog.
+Le logiciel se met à jour seul chaque jour (paquets signés).
 
 Guide : /usr/share/doc/adzero/README.md
 MESSAGE

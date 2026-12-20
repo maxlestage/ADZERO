@@ -20,7 +20,10 @@ use adzero_network::{Config, FilterHandle, ListFile, Maintenance, Server};
 use adzero_rules::{AllowOrigin, Domain, ListCategory, RuleSet, Verdict, parse_list};
 use adzero_security::{PublicKey, SecretKey, trusted_comment};
 use adzero_storage::{ListSource, Store};
-use adzero_update::{HttpFetcher, ListDir, UpdateOutcome, check_url, rollback, update, update_all};
+use adzero_update::{
+    HttpFetcher, ListDir, OFFERED_SETTING, Profile, UpdateOutcome, add_catalog, catalog, check_url, rollback,
+    update, update_all,
+};
 use clap::{Parser, Subcommand};
 
 type CliResult = Result<(), Box<dyn Error>>;
@@ -97,6 +100,37 @@ enum Command {
     /// Signatures minisign : clés, signature et vérification de listes ou de paquets.
     #[command(subcommand)]
     Signature(SignatureCommand),
+    /// Met à jour le logiciel de la passerelle (paquet Debian signé), sans
+    /// rien demander : lancé chaque jour par adzero-upgrade.timer.
+    Upgrade(UpgradeArgs),
+}
+
+#[derive(clap::Args)]
+struct UpgradeArgs {
+    /// Vérifie seulement : n'installe rien.
+    #[arg(long)]
+    check: bool,
+    /// Mise à jour automatique ; ADZERO_AUTO_UPGRADE=0 la coupe (`--check` reste possible).
+    #[arg(
+        long,
+        env = "ADZERO_AUTO_UPGRADE",
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        value_name = "OUI/NON"
+    )]
+    auto: bool,
+    /// Adresse des publications (terminée par /).
+    #[arg(long, env = "ADZERO_UPGRADE_URL", default_value = adzero_update::release::DEFAULT_RELEASES_URL)]
+    url: String,
+    /// Clé publique des publications : fichier .pub ou ligne en base64.
+    #[arg(
+        long,
+        env = "ADZERO_UPGRADE_KEY",
+        default_value = "/usr/share/adzero/adzero.pub",
+        value_name = "CLÉ"
+    )]
+    key: String,
 }
 
 #[derive(Subcommand)]
@@ -176,6 +210,18 @@ struct ServeArgs {
     /// Durée de conservation de l'historique détaillé, en jours.
     #[arg(long, env = "ADZERO_RETENTION_DAYS", default_value_t = adzero_network::DEFAULT_RETENTION_DAYS)]
     retention_days: u32,
+    /// Ajoute au démarrage les listes recommandées (publicités du monde
+    /// entier et de chaque région) jamais proposées ; `--catalog false` ou
+    /// ADZERO_CATALOG=0 pour s'en passer. Voir `adzero lists catalog`.
+    #[arg(
+        long,
+        env = "ADZERO_CATALOG",
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        value_name = "OUI/NON"
+    )]
+    catalog: bool,
     /// Intervalle de mise à jour des listes téléchargées, en heures (0 : jamais).
     #[arg(long, env = "ADZERO_UPDATE_HOURS", default_value_t = 24)]
     update_hours: u32,
@@ -246,6 +292,13 @@ enum ListsCommand {
     Rollback {
         /// Nom de la source.
         name: String,
+    },
+    /// Catalogue des listes recommandées : publicités du monde entier et de
+    /// chaque région, ajoutées automatiquement au démarrage de la passerelle.
+    Catalog {
+        /// Ajoute maintenant celles qui n'ont jamais été proposées.
+        #[arg(long)]
+        add: bool,
     },
     /// Historique des versions d'une liste.
     History {
@@ -368,6 +421,7 @@ fn run(cli: Cli) -> CliResult {
     // Les signatures n'ont pas besoin de la base.
     let command = match cli.command {
         Command::Signature(command) => return signature(command),
+        Command::Upgrade(args) => return upgrade(args),
         command => command,
     };
     let cli = Cli { command, ..cli };
@@ -402,8 +456,9 @@ fn run(cli: Cli) -> CliResult {
         }
         Command::Serve(args) => serve(store, &path, args)?,
         Command::Lists(command) => lists(&mut store, &path, command, now)?,
-        // Traitée avant l'ouverture de la base (voir plus haut).
+        // Traitées avant l'ouverture de la base (voir plus haut).
         Command::Signature(command) => signature(command)?,
+        Command::Upgrade(args) => upgrade(args)?,
         Command::FalsePositive { id } => match store.report_false_positive(id, now)? {
             Some(domain) => println!("{domain} est sur la liste blanche : il ne sera plus bloqué."),
             None => println!("La détection {id} n'avait rien bloqué : rien à restaurer."),
@@ -889,11 +944,23 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
         update_hours,
         api,
         control,
+        catalog,
     } = args;
     let upstream = upstream.ok_or(
         "résolveur amont manquant : --upstream ADRESSE, ou ADZERO_UPSTREAM \
          (pour le service : dans /etc/adzero/adzero.env)",
     )?;
+    note_version_change(&store)?;
+    if catalog {
+        let added = add_catalog(&store, Profile::Gateway, now())?;
+        if !added.is_empty() {
+            println!(
+                "{} listes recommandées ajoutées (publicités du monde entier et de chaque région) : {}.",
+                added.len(),
+                added.join(", ")
+            );
+        }
+    }
     let sources: Vec<ListSource> = store.list_sources()?.into_iter().filter(|s| s.enabled).collect();
     let has_api_token = adzero_api::has_token(&store)?;
     if ads.is_empty() && trackers.is_empty() && sources.is_empty() {
@@ -1183,6 +1250,26 @@ fn lists(store: &mut Store, db: &Path, command: ListsCommand, now: i64) -> CliRe
                 None => return Err(format!("« {name} » n'a pas de version précédente").into()),
             }
         }
+        ListsCommand::Catalog { add } => {
+            if add {
+                let added = add_catalog(store, Profile::Gateway, now)?;
+                println!(
+                    "{} liste(s) ajoutée(s). Télécharger : adzero lists update",
+                    added.len()
+                );
+            }
+            let offered = store.setting(OFFERED_SETTING)?.unwrap_or_default();
+            for list in catalog().iter().filter(|l| l.gateway) {
+                let state = match store.list_source(&list.name)? {
+                    Some(s) if s.url == list.url => "ajoutée",
+                    Some(_) => "nom déjà pris par une autre source",
+                    None if offered.split(',').any(|n| n == list.name) => "retirée",
+                    None => "à ajouter",
+                };
+                println!("{:<20} {:<40} {state}", list.name, list.zone);
+                println!("{:<20} {}", "", list.title);
+            }
+        }
         ListsCommand::History { name } => {
             source(store, &name)?;
             for (at, sha256, rolled_back) in store.list_versions(&name, 20)? {
@@ -1279,5 +1366,101 @@ fn signature(command: SignatureCommand) -> CliResult {
             println!("commentaire de confiance : {}", verified.trusted_comment);
         }
     }
+    Ok(())
+}
+
+/// Note dans le journal de sécurité un changement de version du logiciel
+/// (mise à jour automatique ou manuelle), au démarrage du service.
+fn note_version_change(store: &Store) -> CliResult {
+    const KEY: &str = "gateway.version";
+    let current = env!("CARGO_PKG_VERSION");
+    match store.setting(KEY)? {
+        Some(previous) if previous == current => return Ok(()),
+        Some(previous) => {
+            store.log_security_event(
+                "upgrade",
+                &format!("logiciel mis à jour : {previous} → {current}"),
+                now(),
+            )?;
+            println!("Logiciel mis à jour : {previous} → {current}.");
+        }
+        None => {}
+    }
+    store.set_setting(KEY, current)?;
+    Ok(())
+}
+
+/// Taille maximale d'un paquet téléchargé.
+const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
+
+fn upgrade(args: UpgradeArgs) -> CliResult {
+    use adzero_update::release::{Upgrade, check_upgrade, debian_arch};
+
+    let current = env!("CARGO_PKG_VERSION");
+    if !args.auto && !args.check {
+        println!("Mise à jour automatique désactivée (ADZERO_AUTO_UPGRADE=0) ; version {current}.");
+        return Ok(());
+    }
+    let key_text = if Path::new(&args.key).is_file() {
+        std::fs::read_to_string(&args.key)?
+    } else if args.key.starts_with("RW") {
+        args.key.clone()
+    } else {
+        // Paquet construit sans clé de publication : rien ne peut être vérifié,
+        // donc rien n'est installé.
+        println!(
+            "Mises à jour automatiques inactives : aucune clé publique ({}) ; version {current}.",
+            args.key
+        );
+        return Ok(());
+    };
+    let key = PublicKey::parse(&key_text).map_err(|e| format!("clé publique {} : {e}", args.key))?;
+    let arch = debian_arch().ok_or("architecture sans paquet Debian")?;
+    let fetcher = HttpFetcher::new(Duration::from_secs(300));
+    let outcome = check_upgrade(&fetcher, &args.url, &key, current, arch, MAX_PACKAGE_BYTES)
+        .map_err(|e| format!("mise à jour : {e} ; la version {current} reste"))?;
+    let (version, file, package) = match outcome {
+        Upgrade::UpToDate { latest } => {
+            println!("À jour : version {current} (dernière publiée : {latest}).");
+            return Ok(());
+        }
+        Upgrade::Ready {
+            version,
+            file,
+            package,
+        } => (version, file, package),
+    };
+    if args.check {
+        println!("Version {version} disponible (en service : {current}) ; paquet vérifié.");
+        return Ok(());
+    }
+    let dir = std::env::temp_dir().join(format!("adzero-upgrade-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let path = dir.join(&file);
+    let result = (|| -> CliResult {
+        std::fs::write(&path, &package)?;
+        // Le paquet dit bien ce que le manifeste annonce.
+        let fields = std::process::Command::new("dpkg-deb")
+            .args(["--field"])
+            .arg(&path)
+            .args(["Package", "Version"])
+            .output()?;
+        let fields = String::from_utf8_lossy(&fields.stdout);
+        let has = |line: &str| fields.lines().any(|l| l.trim() == line);
+        if !has("Package: adzero") || !has(&format!("Version: {version}")) {
+            return Err(format!("{file} : contenu inattendu ({})", fields.trim()).into());
+        }
+        let status = std::process::Command::new("dpkg")
+            .arg("--install")
+            .arg(&path)
+            .status()?;
+        if !status.success() {
+            return Err(format!("dpkg --install {file} : {status}").into());
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result.map_err(|e| format!("mise à jour vers {version} : {e} ; la version {current} reste"))?;
+    println!("Mis à jour : {current} → {version}.");
     Ok(())
 }

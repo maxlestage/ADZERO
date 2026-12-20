@@ -20,6 +20,7 @@ adzero-ffi = { path = "../crates/adzero-ffi" }
 adzero-rules = { path = "../crates/adzero-rules" }
 adzero-security = { path = "../crates/adzero-security" }
 adzero-storage = { path = "../crates/adzero-storage" }
+adzero-update = { path = "../crates/adzero-update", default-features = false }
 
 [workspace]
 members = ["."]
@@ -65,6 +66,13 @@ bench = false
 [[bin]]
 name = "signature"
 path = "fuzz_targets/signature.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "release"
+path = "fuzz_targets/release.rs"
 test = false
 doc = false
 bench = false

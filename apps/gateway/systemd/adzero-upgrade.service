@@ -1,0 +1,23 @@
+[Unit]
+Description=ADZERO, mise à jour automatique du logiciel (paquet signé)
+Documentation=https://github.com/maxlestage/ADZERO/blob/master/documentation/mises-a-jour.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# root : dpkg installe le paquet, puis redémarre adzero.service.
+EnvironmentFile=-/etc/adzero/adzero.env
+ExecStart=/usr/bin/adzero upgrade
+TimeoutStartSec=15min
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+SystemCallArchitectures=native

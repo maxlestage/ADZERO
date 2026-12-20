@@ -1,0 +1,355 @@
+# Catalogue des listes de filtrage recommandées par ADZERO : publicités du
+# monde entier et de chaque région. Les listes sont téléchargées par
+# l'appareil chez leur éditeur, jamais redistribuées par ADZERO ; chacune
+# garde la licence de son éditeur.
+#
+# Ajoutées automatiquement : sur la passerelle au démarrage du service, dans
+# les applications à leur lancement (voir documentation/listes.md). Une liste
+# retirée par l'utilisateur n'est pas remise ; une liste ajoutée au
+# catalogue par une nouvelle version l'est.
+#
+# profiles : « passerelle » (mémoire confortable : listes complètes) et
+# « mobile » (iPhone, Android : environ 100 000 domaines au plus, la Network
+# Extension d'iOS étant limitée à quelque 50 Mo).
+#
+# Seules les règles de domaine entier servent à un filtre DNS : une liste
+# régionale faite de règles de navigateur (cosmétiques) n'apporte que ses
+# domaines publicitaires. Les listes sans aucun domaine (Inde, Thaïlande,
+# Iran, Finlande, RU AdList principale en décembre 2026) n'y sont pas.
+
+# ---- Monde --------------------------------------------------------------
+
+[[list]]
+name = "adguard-dns"
+title = "AdGuard DNS filter"
+url = "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
+category = "ads"
+zone = "Monde"
+countries = []
+profiles = ["passerelle"]
+
+[[list]]
+name = "hagezi-multi"
+title = "HaGeZi Multi NORMAL"
+url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt"
+category = "ads"
+zone = "Monde"
+countries = []
+profiles = ["passerelle"]
+
+[[list]]
+name = "hagezi-light"
+title = "HaGeZi Multi LIGHT (taille réduite pour les téléphones)"
+url = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/light.txt"
+category = "ads"
+zone = "Monde"
+countries = []
+profiles = ["mobile"]
+
+[[list]]
+name = "stevenblack"
+title = "StevenBlack Unified hosts"
+url = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+category = "ads"
+zone = "Monde"
+countries = []
+profiles = ["passerelle"]
+
+[[list]]
+name = "adguard-mobile"
+title = "AdGuard Mobile Ads (publicités des applications)"
+url = "https://filters.adtidy.org/extension/ublock/filters/11.txt"
+category = "ads"
+zone = "Monde"
+countries = []
+profiles = ["passerelle", "mobile"]
+
+# ---- Régions --------------------------------------------------------------
+
+[[list]]
+name = "albanie"
+title = "Adblock List for Albania"
+url = "https://raw.githubusercontent.com/AnXh3L0/blocklist/master/albanian-easylist-addition/Albania.txt"
+category = "ads"
+zone = "Albanie, Kosovo"
+countries = ["al", "xk"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "allemagne"
+title = "EasyList Germany"
+url = "https://easylist.to/easylistgermany/easylistgermany.txt"
+category = "ads"
+zone = "Allemagne, Suisse, Autriche"
+countries = ["de", "ch", "at"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "arabe"
+title = "Liste AR"
+url = "https://easylist-downloads.adblockplus.org/Liste_AR.txt"
+category = "ads"
+zone = "Pays arabophones"
+countries = ["eg", "sa", "ma", "dz"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "bulgarie"
+title = "Bulgarian Adblock list"
+url = "https://stanev.org/abp/adblock_bg.txt"
+category = "ads"
+zone = "Bulgarie"
+countries = ["bg"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "chine"
+title = "AdGuard Chinese"
+url = "https://filters.adtidy.org/extension/ublock/filters/224.txt"
+category = "ads"
+zone = "Chine, Taïwan"
+countries = ["cn", "tw"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "coree"
+title = "List-KR"
+url = "https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt"
+category = "ads"
+zone = "Corée du Sud"
+countries = ["kr"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "croatie-serbie"
+title = "Dandelion Sprout's Serbo-Croatian filters"
+url = "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt"
+category = "ads"
+zone = "Croatie, Serbie, Bosnie"
+countries = ["hr", "rs", "ba"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "espagne"
+title = "EasyList Spanish"
+url = "https://easylist-downloads.adblockplus.org/easylistspanish.txt"
+category = "ads"
+zone = "Espagne, Amérique latine"
+countries = ["es", "ar", "mx", "co"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "espagne-portugal"
+title = "AdGuard Spanish/Portuguese"
+url = "https://filters.adtidy.org/extension/ublock/filters/9.txt"
+category = "ads"
+zone = "Espagne, Portugal, Brésil, Argentine"
+countries = ["es", "pt", "br", "ar"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "estonie"
+title = "Eesti saitidele kohandatud filter"
+url = "https://ubo-et.lepik.io/list.txt"
+category = "ads"
+zone = "Estonie"
+countries = ["ee"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "france"
+title = "Liste FR"
+url = "https://easylist-downloads.adblockplus.org/liste_fr.txt"
+category = "ads"
+zone = "France, Belgique, Canada"
+countries = ["fr", "be", "ca"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "grece"
+title = "Greek AdBlock Filter"
+url = "https://www.void.gr/kargig/void-gr-filters.txt"
+category = "ads"
+zone = "Grèce, Chypre"
+countries = ["gr", "cy"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "hongrie"
+title = "hufilter"
+url = "https://cdn.jsdelivr.net/gh/hufilter/hufilter@gh-pages/hufilter-ublock.txt"
+category = "ads"
+zone = "Hongrie"
+countries = ["hu"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "indonesie"
+title = "ABPindo"
+url = "https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt"
+category = "ads"
+zone = "Indonésie, Malaisie"
+countries = ["id", "my"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "islande"
+title = "Icelandic ABP List"
+url = "https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt"
+category = "ads"
+zone = "Islande"
+countries = ["is"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "israel"
+title = "EasyList Hebrew"
+url = "https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt"
+category = "ads"
+zone = "Israël"
+countries = ["il"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "italie"
+title = "EasyList Italy"
+url = "https://easylist-downloads.adblockplus.org/easylistitaly.txt"
+category = "ads"
+zone = "Italie"
+countries = ["it"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "japon"
+title = "AdGuard Japanese"
+url = "https://filters.adtidy.org/extension/ublock/filters/7.txt"
+category = "ads"
+zone = "Japon"
+countries = ["jp"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "lettonie"
+title = "Latvian List"
+url = "https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt"
+category = "ads"
+zone = "Lettonie"
+countries = ["lv"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "lituanie"
+title = "EasyList Lithuania"
+url = "https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt"
+category = "ads"
+zone = "Lituanie"
+countries = ["lt"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "macedoine"
+title = "Macedonian adBlock Filters"
+url = "https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters"
+category = "ads"
+zone = "Macédoine du Nord"
+countries = ["mk"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "nordique"
+title = "Dandelion Sprouts nordiske filtre"
+url = "https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt"
+category = "ads"
+zone = "Norvège, Danemark, Islande"
+countries = ["no", "dk", "is"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "pays-bas"
+title = "AdGuard Dutch"
+url = "https://filters.adtidy.org/extension/ublock/filters/8.txt"
+category = "ads"
+zone = "Pays-Bas, Belgique"
+countries = ["nl", "be"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "pologne"
+title = "Oficjalne Polskie Filtry"
+url = "https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt"
+category = "ads"
+zone = "Pologne"
+countries = ["pl"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "roumanie"
+title = "Romanian Ad (ROad) Block List Light"
+url = "https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt"
+category = "ads"
+zone = "Roumanie, Moldavie"
+countries = ["ro", "md"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "russie-compteurs"
+title = "RU AdList: Counters"
+url = "https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt"
+category = "trackers"
+zone = "Russie, Ukraine, Ouzbékistan, Kazakhstan"
+countries = ["ru", "ua", "uz", "kz"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "slovenie"
+title = "Slovenian List"
+url = "https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt"
+category = "ads"
+zone = "Slovénie"
+countries = ["si"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "suede"
+title = "Frellwit's Swedish Filter"
+url = "https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt"
+category = "ads"
+zone = "Suède"
+countries = ["se"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "tchequie-slovaquie"
+title = "EasyList Czech and Slovak"
+url = "https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt"
+category = "ads"
+zone = "Tchéquie, Slovaquie"
+countries = ["cz", "sk"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "turquie"
+title = "AdGuard Turkish"
+url = "https://filters.adtidy.org/extension/ublock/filters/13.txt"
+category = "ads"
+zone = "Turquie"
+countries = ["tr"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "ukraine"
+title = "AdGuard Ukrainian"
+url = "https://filters.adtidy.org/extension/ublock/filters/23.txt"
+category = "ads"
+zone = "Ukraine"
+countries = ["ua"]
+profiles = ["passerelle", "mobile"]
+
+[[list]]
+name = "vietnam"
+title = "ABPVN List"
+url = "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt"
+category = "ads"
+zone = "Viêt Nam"
+countries = ["vn"]
+profiles = ["passerelle", "mobile"]

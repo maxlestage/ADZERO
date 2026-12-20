@@ -293,6 +293,24 @@ pub struct ListSourceInfo {
     pub signing_key_id: Option<String>,
 }
 
+/// Une liste du catalogue recommandé (publicités du monde entier et de
+/// chaque région), version téléphone.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CatalogListInfo {
+    /// Nom court de la source.
+    pub name: String,
+    /// Titre donné par son éditeur.
+    pub title: String,
+    /// Zone couverte (« Monde », « Japon »...).
+    pub zone: String,
+    /// Pays couverts (codes ISO 3166 en minuscules) ; vide pour le monde.
+    pub countries: Vec<String>,
+    /// Catégorie.
+    pub kind: ListKind,
+    /// Présente parmi les sources.
+    pub added: bool,
+}
+
 /// Le résultat de la mise à jour d'une liste.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum ListUpdateResult {
@@ -724,6 +742,38 @@ impl Engine {
                     .map(|k| k.id()),
             })
             .collect())
+    }
+
+    /// Ajoute les listes recommandées pour les téléphones (publicités du monde
+    /// entier et de chaque région, environ 100 000 domaines) qui n'ont jamais
+    /// été proposées ; une liste retirée par l'utilisateur n'est pas remise.
+    /// À appeler à l'ouverture du moteur ; elles servent après la prochaine
+    /// mise à jour ([`Engine::update_lists`]). Renvoie les noms ajoutés.
+    pub fn add_catalog_lists(&self) -> Result<Vec<String>, EngineError> {
+        let added = adzero_update::add_catalog(&lock(&self.store), adzero_update::Profile::Mobile, now())?;
+        if !added.is_empty() {
+            self.sync_lists()?;
+        }
+        Ok(added)
+    }
+
+    /// Le catalogue des listes recommandées pour les téléphones.
+    pub fn catalog_lists(&self) -> Result<Vec<CatalogListInfo>, EngineError> {
+        let store = lock(&self.store);
+        adzero_update::catalog()
+            .iter()
+            .filter(|l| l.mobile)
+            .map(|l| {
+                Ok(CatalogListInfo {
+                    name: l.name.clone(),
+                    title: l.title.clone(),
+                    zone: l.zone.clone(),
+                    countries: l.countries.clone(),
+                    kind: l.category.into(),
+                    added: store.list_source(&l.name)?.is_some_and(|s| s.url == l.url),
+                })
+            })
+            .collect()
     }
 
     /// Exige une signature minisign faite avec `public_key` (la ligne en

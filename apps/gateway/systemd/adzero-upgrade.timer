@@ -1,0 +1,14 @@
+[Unit]
+Description=ADZERO, recherche quotidienne d'une nouvelle version
+Documentation=https://github.com/maxlestage/ADZERO/blob/master/documentation/mises-a-jour.md
+
+[Timer]
+# Une fois par jour, à une heure tirée au hasard (pas toutes les passerelles
+# en même temps), et au démarrage si une vérification a été manquée.
+OnBootSec=15min
+OnCalendar=daily
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

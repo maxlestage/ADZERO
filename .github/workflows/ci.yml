@@ -41,12 +41,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: systemd-analyze verify
         run: |
-          sed 's|/usr/bin/adzero|/bin/true|' apps/gateway/systemd/adzero.service > "$RUNNER_TEMP/adzero.service"
-          out=$(systemd-analyze verify "$RUNNER_TEMP/adzero.service" 2>&1) || { echo "$out"; exit 1; }
-          echo "$out"
-          # Seuls les avertissements sur notre unité comptent (pas ceux des
-          # unités du système de la machine de CI).
-          if echo "$out" | grep -F "adzero.service"; then exit 1; fi
+          for unit in adzero.service adzero-upgrade.service adzero-upgrade.timer; do
+            sed 's|/usr/bin/adzero|/bin/true|' "apps/gateway/systemd/$unit" > "$RUNNER_TEMP/$unit"
+          done
+          cd "$RUNNER_TEMP"
+          for unit in adzero.service adzero-upgrade.service adzero-upgrade.timer; do
+            out=$(systemd-analyze verify "./$unit" 2>&1) || { echo "$out"; exit 1; }
+            echo "$out"
+            # Seuls les avertissements sur nos unités comptent (pas ceux des
+            # unités du système de la machine de CI).
+            if echo "$out" | grep -F "adzero"; then exit 1; fi
+          done
 
   packages:
     name: Paquets Debian (amd64, arm64) et service sous systemd
@@ -135,6 +140,36 @@ jobs:
           ctoken=$(echo "$client" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
           curl -fsS --cacert ca.pem -H "Authorization: Bearer $ctoken" "https://$lan:8443/api/v1/clients" | grep CI
           sudo -u adzero adzero api clients | grep CI
+          # Listes recommandées ajoutées d'office au premier démarrage.
+          [ "$(sudo -u adzero adzero lists catalog | grep -c ' ajoutée$')" -ge 30 ]
+          # Mise à jour automatique : minuteur actif ; puis une version 99.0.0,
+          # signée par une clé jetable et servie en local, est installée sans
+          # rien demander, après le refus d'un paquet falsifié.
+          systemctl is-enabled adzero-upgrade.timer
+          systemctl is-active adzero-upgrade.timer
+          work="$RUNNER_TEMP/upgrade"
+          mkdir -p "$work/www"
+          dpkg-deb -R target/deb/adzero_*_amd64.deb "$work/pkg"
+          sed -i 's/^Version: .*/Version: 99.0.0/' "$work/pkg/DEBIAN/control"
+          new="$work/www/adzero_99.0.0_amd64.deb"
+          dpkg-deb --root-owner-group --build "$work/pkg" "$new"
+          adzero signature keygen "$work/cle"
+          adzero signature sign "$new" --key "$work/cle.key"
+          printf '{"version":"99.0.0","packages":{"amd64":{"file":"adzero_99.0.0_amd64.deb","sha256":"%s"}}}' \
+            "$(sha256sum "$new" | cut -d' ' -f1)" > "$work/www/latest.json"
+          adzero signature sign "$work/www/latest.json" --key "$work/cle.key"
+          (cd "$work/www" && exec python3 -m http.server 8099 --bind 127.0.0.1) >/dev/null 2>&1 &
+          sleep 1
+          up() { sudo adzero upgrade --url http://127.0.0.1:8099/ --key "$work/cle.pub"; }
+          cp "$new" "$work/bon.deb"
+          echo falsifié >> "$new"
+          if up; then exit 1; fi
+          [ "$(dpkg-query -W -f='${Version}' adzero)" != 99.0.0 ]
+          cp "$work/bon.deb" "$new"
+          up
+          [ "$(dpkg-query -W -f='${Version}' adzero)" = 99.0.0 ]
+          sleep 3
+          systemctl is-active adzero
           systemd-analyze security adzero.service | tail -1
           sudo systemctl stop adzero
           sudo journalctl -u adzero --no-pager | tee journal.txt

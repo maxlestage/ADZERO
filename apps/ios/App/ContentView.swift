@@ -216,7 +216,7 @@ struct ContentView: View {
         } header: {
             Text("Listes")
         } footer: {
-            Text("Vérifiées chaque jour ; une nouvelle version n’est installée que si elle est saine. Sur iPhone, préférez des listes de moins de 100 000 domaines : iOS limite la mémoire de l’extension.")
+            Text("Les listes recommandées couvrent les publicités du monde entier et de chaque région ; elles sont ajoutées d’office. Vérifiées chaque jour ; une nouvelle version n’est installée que si elle est saine. Sur iPhone, préférez des listes de moins de 100 000 domaines au total : iOS limite la mémoire de l’extension.")
         }
     }
 

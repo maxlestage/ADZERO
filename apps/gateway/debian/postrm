@@ -5,7 +5,7 @@ if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload >/dev/null || true
 fi
 if [ "$1" = purge ]; then
-    deb-systemd-helper purge adzero.service >/dev/null || true
+    deb-systemd-helper purge adzero.service adzero-upgrade.timer >/dev/null || true
 fi
 
 # La base (statistiques, appareils, listes) n'est effacée qu'à la purge.

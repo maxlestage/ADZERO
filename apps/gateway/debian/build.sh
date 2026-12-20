@@ -34,7 +34,14 @@ mkdir -p "$stage/DEBIAN"
 
 install -D -m 0755 "$binary" "$stage/usr/bin/adzero"
 install -D -m 0644 "$here/systemd/adzero.service" "$stage/usr/lib/systemd/system/adzero.service"
+install -D -m 0644 "$here/systemd/adzero-upgrade.service" "$stage/usr/lib/systemd/system/adzero-upgrade.service"
+install -D -m 0644 "$here/systemd/adzero-upgrade.timer" "$stage/usr/lib/systemd/system/adzero-upgrade.timer"
 install -D -m 0644 "$here/systemd/adzero.sysusers" "$stage/usr/lib/sysusers.d/adzero.conf"
+# Clé publique des publications : sans elle, la mise à jour automatique
+# n'installe rien (rien ne pourrait être vérifié).
+if [ -f "$root/keys/adzero.pub" ]; then
+    install -D -m 0644 "$root/keys/adzero.pub" "$stage/usr/share/adzero/adzero.pub"
+fi
 install -D -m 0644 "$here/adzero.env" "$stage/etc/adzero/adzero.env"
 install -D -m 0644 "$here/README.md" "$stage/usr/share/doc/adzero/README.md"
 install -D -m 0644 "$root/documentation/api.md" "$stage/usr/share/doc/adzero/api.md"

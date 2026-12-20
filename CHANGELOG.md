@@ -1,5 +1,34 @@
 # Journal des modifications
 
+## 0.11.0 — publicités de tous les pays, mises à jour silencieuses
+
+- **Catalogue de listes** (`crates/adzero-update/catalog.toml`) : 4 listes
+  mondiales faites pour le DNS (AdGuard DNS, HaGeZi Multi, StevenBlack,
+  AdGuard Mobile Ads) et 32 listes régionales (Europe, monde arabe, Asie,
+  Amériques). Ajoutées **sans rien demander** : au démarrage de la
+  passerelle, au lancement des applications ; une liste retirée n'est pas
+  remise. Passerelle : environ 386 000 domaines, 50 Mo de mémoire ;
+  téléphones : version allégée (HaGeZi Multi LIGHT), environ 100 000
+  domaines. `adzero lists catalog`, `ADZERO_CATALOG=0`,
+  `Engine.addCatalogLists`, `Engine.catalogLists`.
+- **Listes Adblock régionales acceptées** : leurs règles de navigateur
+  (cosmétiques, chemins) ne les font plus prendre pour une page d'erreur ;
+  leurs règles de domaine servent.
+- **Mise à jour automatique de la passerelle**, sans rien demander :
+  `adzero-upgrade.timer` (chaque jour) et `adzero upgrade` ; manifeste
+  `latest.json` et paquet signés, version strictement plus récente, sinon
+  rien n'est installé ; changement de version noté dans le journal de
+  sécurité. `ADZERO_AUTO_UPGRADE=0` pour la couper. Essai de bout en bout en
+  CI (paquet falsifié refusé, puis version installée).
+- **Workflow Publication** (étiquette `v*`) : paquets, signatures et
+  manifeste sur GitHub Releases ; exige la clé d'ADZERO.
+- Applications iPhone et Android : mises à jour par l'App Store et Google
+  Play (automatiques par défaut) ; voir
+  [documentation/mises-a-jour.md](documentation/mises-a-jour.md).
+- Fuzzing : nouvelle cible `release` (manifeste).
+- Guides : [listes](documentation/listes.md),
+  [mises à jour](documentation/mises-a-jour.md) ; décision D8.
+
 ## 0.10.0 — phase 9 : listes et paquets signés
 
 - **`adzero-security`** : signatures Ed25519 au format minisign (Rust pur,

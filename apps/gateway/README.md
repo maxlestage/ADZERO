@@ -27,18 +27,21 @@ Vérifier la signature du paquet (voir
 passerelle :
 
 ```sh
-minisign -Vm adzero_0.10.0_arm64.deb -p keys/adzero.pub
-sudo apt install ./adzero_0.10.0_arm64.deb
+minisign -Vm adzero_0.11.0_arm64.deb -p keys/adzero.pub
+sudo apt install ./adzero_0.11.0_arm64.deb
 sudoedit /etc/adzero/adzero.env             # ADZERO_UPSTREAM, obligatoire
-sudo -u adzero adzero lists add pubs https://exemple.org/liste-pubs.txt
-sudo -u adzero adzero lists update
 sudo systemctl enable --now adzero
 journalctl -u adzero -f
 ```
 
+Au premier démarrage, les listes recommandées (publicités du monde entier et
+de chaque région, [catalogue](../../documentation/listes.md)) sont ajoutées
+et téléchargées : rien d'autre à faire. `adzero lists catalog` les montre.
+
 Le paquet crée l'utilisateur `adzero` et `/var/lib/adzero`, installe le
-service sans le démarrer (il faut d'abord un résolveur amont et une liste),
-et le redémarre lors d'une mise à jour. `apt remove` garde la base et la
+service sans le démarrer (il faut d'abord un résolveur amont), active la
+[mise à jour automatique](../../documentation/mises-a-jour.md) du logiciel,
+et redémarre le service lors d'une mise à jour. `apt remove` garde la base et la
 configuration ; `apt purge` les efface.
 
 ## Installation depuis les sources (systemd)
@@ -61,8 +64,6 @@ sudoedit /etc/adzero/adzero.env
 # 4. La base et les listes, en tant qu'utilisateur adzero
 sudo install -d -o adzero -g adzero -m 0750 /var/lib/adzero
 sudo -u adzero adzero --db /var/lib/adzero/adzero.db init
-sudo -u adzero adzero lists add pubs https://exemple.org/liste-pubs.txt
-sudo -u adzero adzero lists update
 
 # 5. Démarrage
 sudo systemctl daemon-reload
@@ -159,8 +160,15 @@ appareils hors du réseau local.
 
 ## Mise à jour d'ADZERO
 
-Avec le paquet : `sudo apt install ./adzero_<version>_<arch>.deb`. Depuis
-les sources :
+Installé par paquet, ADZERO se met à jour **seul**, chaque jour, sans rien
+demander : `adzero-upgrade.timer` cherche une nouvelle version publiée,
+vérifie sa signature et l'installe ; le service redémarre et le journal de
+sécurité le note. `ADZERO_AUTO_UPGRADE=0` dans `/etc/adzero/adzero.env` la
+coupe ; `sudo adzero upgrade --check` dit s'il y a une nouvelle version.
+Détails : [mises à jour](../../documentation/mises-a-jour.md).
+
+À la main : `sudo apt install ./adzero_<version>_<arch>.deb`. Depuis les
+sources :
 
 ```sh
 cargo build --release

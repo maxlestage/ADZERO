@@ -491,3 +491,34 @@ fn liste_signee_par_l_application() {
     engine.set_list_public_key("pubs".into(), None).unwrap();
     assert_eq!(engine.lists().unwrap()[0].signing_key_id, None);
 }
+
+#[test]
+fn catalogue_ajoute_a_l_ouverture() {
+    let dir = scratch("catalogue");
+    let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+    let added = engine.add_catalog_lists().unwrap();
+    assert!(added.iter().any(|n| n == "hagezi-light"));
+    assert!(added.iter().any(|n| n == "japon"));
+    assert!(
+        !added.iter().any(|n| n == "adguard-dns"),
+        "réservée à la passerelle"
+    );
+    assert_eq!(engine.lists().unwrap().len(), added.len());
+    let catalog = engine.catalog_lists().unwrap();
+    assert_eq!(catalog.len(), added.len());
+    assert!(catalog.iter().all(|l| l.added));
+    assert!(catalog.iter().any(|l| l.countries.contains(&"kr".to_owned())));
+
+    // Une liste retirée n'est pas remise à l'ouverture suivante.
+    engine.remove_list("japon".into()).unwrap();
+    assert!(engine.add_catalog_lists().unwrap().is_empty());
+    assert!(
+        !engine
+            .catalog_lists()
+            .unwrap()
+            .iter()
+            .find(|l| l.name == "japon")
+            .unwrap()
+            .added
+    );
+}

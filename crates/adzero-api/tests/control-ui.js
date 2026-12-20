@@ -41,7 +41,7 @@ function dnsQuery(port, name) {
   fs.writeFileSync(path.join(dir, 'pubs.txt'), 'pubs.exemple.com\ntraqueur.exemple.net\n');
   cli('init');
   const [dnsPort, apiPort] = [await freePort(), await freePort()];
-  const gateway = spawn(bin, ['--db', db, 'serve', '--listen', `127.0.0.1:${dnsPort}`, '--upstream', '127.0.0.1:9',
+  const gateway = spawn(bin, ['--db', db, 'serve', '--catalog', 'false', '--listen', `127.0.0.1:${dnsPort}`, '--upstream', '127.0.0.1:9',
     '--ads', path.join(dir, 'pubs.txt'), '--api', `127.0.0.1:${apiPort}`, '--update-hours', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
   let out = '';
   gateway.stdout.on('data', (d) => { out += d; });
