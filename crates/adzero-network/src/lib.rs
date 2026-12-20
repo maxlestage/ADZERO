@@ -17,6 +17,7 @@
 //! Pour qu'un arrêt complet de la passerelle ne coupe pas Internet, la
 //! documentation recommande de garder le routeur comme DNS secondaire.
 
+pub mod discovery;
 mod filter;
 mod maintenance;
 mod server;

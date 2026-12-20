@@ -38,6 +38,7 @@ pub(crate) fn route(api: &mut Api, request: &Request<'_>, now: i64, caller: Call
         ("GET", ["devices", id]) => find_device(api, id).map(|d| Response::ok(device_json(&d))),
         ("PATCH", ["devices", id]) => update_device(api, id, request.body),
         ("DELETE", ["devices", id]) => remove_device(api, id),
+        ("GET", ["network", "clients"]) => network_clients(api),
         ("GET", ["detections"]) => detections(api, request.query),
         ("POST", ["detections", id, "false-positive"]) => false_positive(api, id, now),
         ("GET", ["allowlist"]) => allowlist(api),
@@ -72,6 +73,7 @@ fn known(path: &[&str]) -> bool {
             | ["clients", _]
             | ["devices" | "allowlist", _]
             | ["detections", _, "false-positive"]
+            | ["network", "clients"]
             | ["platforms", _, "allowlisted"]
             | ["lists", _, "update" | "rollback"]
     )
@@ -139,6 +141,36 @@ fn device_json(d: &Device) -> Value {
         "created_at": d.created_at,
         "last_sync_at": d.last_sync_at,
     })
+}
+
+/// Les appareils vus sur le réseau, avec un nom et un type suggérés pour les
+/// déclarer d'un geste.
+fn network_clients(api: &Api) -> Result<Response> {
+    let clients: Vec<Value> = api
+        .store
+        .network_clients()?
+        .iter()
+        .map(|c| {
+            let short = c.hostname.as_deref().map(|h| h.split('.').next().unwrap_or(h));
+            let kind = c
+                .hostname
+                .as_deref()
+                .and_then(adzero_core::DeviceKind::guess_from_name)
+                .unwrap_or(adzero_core::DeviceKind::Other);
+            json!({
+                "address": c.address.to_string(),
+                "hostname": c.hostname,
+                "mac": c.mac,
+                "first_seen": c.first_seen,
+                "last_seen": c.last_seen,
+                "queries": c.queries,
+                "device": c.device.map(|id| id.to_string()),
+                "suggested_name": short.map_or_else(|| format!("Appareil {}", c.address), str::to_owned),
+                "suggested_kind": kind.as_str(),
+            })
+        })
+        .collect();
+    Ok(Response::ok(json!({ "clients": clients })))
 }
 
 fn devices(api: &Api) -> Result<Response> {

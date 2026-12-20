@@ -451,3 +451,9 @@ fn serve_avec_l_api_locale() {
     assert!(term.success());
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn appareils_vus_sur_le_reseau() {
+    let db = Db::new("vus");
+    assert!(db.ok(&["device", "discovered"]).contains("Aucun appareil vu"));
+}

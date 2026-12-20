@@ -18,8 +18,8 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-rules` | `Domain`, `parse_list`, `RuleSet` |
 | `crates/adzero-compatibility` | `Matrix` ; référentiel dans `data/compatibility.toml` |
 | `crates/adzero-storage` | `Store` (SQLite) ; schéma dans `migrations/` |
-| `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage, paquets IP/UDP du tunnel (`tunnel`) ; aucune entrée/sortie |
-| `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement) ; tests avec vraies sockets |
+| `crates/adzero-dns` | lecture des requêtes DNS, réponses de blocage, paquets IP/UDP du tunnel (`tunnel`), requêtes et réponses PTR (`reverse`) ; aucune entrée/sortie |
+| `crates/adzero-network` | `Filter` (décision par requête), `Server` (UDP/TCP), `Maintenance` (lots, rechargement), `discovery` (appareils du réseau : journal des clients, table ARP, noms par DNS inverse) ; tests avec vraies sockets |
 | `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir`, listes signées ; catalogue des listes recommandées (`catalog.toml`, `add_catalog`) ; `release` (mise à jour signée du logiciel) ; tests contre un serveur HTTP local |
 | `crates/adzero-security` | signatures minisign (Ed25519) : `PublicKey`, `SecretKey`, `verify` ; tests d'interopérabilité avec l'outil `minisign` ; guide dans `documentation/signatures.md` |
 | `crates/adzero-api` | `Api::handle` (sans réseau, testable) ; `http` (serveur HTTP/1.1 minimal, TLS rustls) ; `serve` (local) et `serve_control` (HTTPS, réseau local) ; `certs` (autorité limitée au réseau local, profil iOS) ; centre de contrôle dans `control/` (inclus dans le binaire) ; tests Rust et `tests/control-ui.js` (Playwright, vraie passerelle) ; référence dans `documentation/api.md` |
@@ -69,6 +69,10 @@ Tout ce que la CI exécute doit passer avant de terminer.
   plus tôt que celle en service est refusée. Aucune clé secrète dans le
   dépôt (secret `ADZERO_SIGNING_KEY` de la CI) ; la clé de
   `crates/adzero-security/tests/fixtures` ne sert qu'aux essais.
+- **Appareils du réseau.** On ne garde d'un client que son adresse (réseau
+  local seulement), son nombre de requêtes, son adresse matérielle et le nom
+  donné par le routeur : jamais ce qu'il demande. Journal borné en mémoire
+  comme en base.
 - **Catalogue.** Une liste n'entre dans `catalog.toml` qu'après avoir été
   téléchargée et lue (`adzero rules lint`) : il lui faut des règles de
   domaine entier. Profil `mobile` : rester vers 100 000 domaines au total.

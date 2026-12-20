@@ -13,6 +13,7 @@ adzero-core.workspace = true
 adzero-dns.workspace = true
 adzero-rules.workspace = true
 adzero-storage.workspace = true
+getrandom.workspace = true
 thiserror.workspace = true
 
 [lints]

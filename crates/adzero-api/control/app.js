@@ -418,12 +418,33 @@ function clientItem(c) {
 }
 
 async function loadDevices() {
-  const [devices, clients] = await Promise.all([read("/devices"), read("/clients")]);
+  const [devices, clients, seen] = await Promise.all([read("/devices"), read("/clients"), read("/network/clients")]);
   state.devices = devices.data.devices;
   const items = state.devices.map(deviceItem);
   $("devices").replaceChildren(...(items.length ? items : [emptyItem("Aucun appareil déclaré. Les appareils non déclarés sont filtrés quand même.")]));
+  const fresh = seen.data.clients.filter((c) => !c.device).map(seenItem);
+  $("seen").replaceChildren(...(fresh.length ? fresh : [emptyItem("Aucun nouvel appareil vu sur le réseau.")]));
   $("clients").replaceChildren(...clients.data.clients.map(clientItem));
-  return devices.stale || clients.stale;
+  return devices.stale || clients.stale || seen.stale;
+}
+
+/** Un appareil vu sur le réseau, pas encore déclaré : à déclarer d'un geste. */
+function seenItem(c) {
+  const name = c.hostname ? c.suggested_name : c.address;
+  const sub = [c.hostname ? c.address : null, c.mac, `vu ${ago(c.last_seen)}`, `${number.format(c.queries)} requêtes`]
+    .filter(Boolean).join(" · ");
+  return h("li", {},
+    h("div", { class: "grow" }, h("div", { class: "title" }, name), h("div", { class: "sub" }, sub)),
+    h("button", {
+      type: "button",
+      class: "link",
+      "aria-label": `Déclarer ${name}`,
+      onclick: (event) => act(event.currentTarget, async () => {
+        const device = await api("POST", "/devices", { name: c.suggested_name, kind: c.suggested_kind, address: c.address });
+        toast(`${device.name} déclaré (${device.kind_label}) : renommez-le ou excluez-le ici.`);
+        await refresh();
+      }),
+    }, "Déclarer"));
 }
 
 $("device-form").addEventListener("submit", (event) => {

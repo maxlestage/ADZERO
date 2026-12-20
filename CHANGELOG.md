@@ -1,5 +1,24 @@
 # Journal des modifications
 
+## 0.12.0 — appareils du réseau
+
+- **Découverte des appareils** (passerelle) : chaque appareil du réseau
+  local qui interroge la passerelle est noté — adresse, nombre de
+  requêtes, adresse matérielle (table ARP), nom donné par le routeur (DNS
+  inverse) ; jamais ce qu'il demande. Journal borné (1 024 appareils),
+  oublié au bout de la durée de conservation ; `ADZERO_DISCOVERY=0` s'en
+  passe.
+- **Déclarés d'un geste** : `adzero device discovered` donne la commande
+  toute prête ; dans le centre de contrôle, onglet Appareils, « Vus sur le
+  réseau » → « Déclarer », avec un type deviné d'après le nom (LG webOS,
+  Samsung Tizen, Apple TV, iPhone, Chromecast, Android TV...).
+- API : `GET /network/clients`. Base au schéma 6 (`network_clients`).
+- `adzero-dns` : requêtes et réponses PTR (noms compressés compris),
+  ajoutées à la cible de fuzzing `dns`.
+- Essai de bout en bout : une requête venue d'une adresse privée de la
+  machine fait apparaître l'appareil dans le centre de contrôle, qui le
+  déclare sur la passerelle.
+
 ## 0.11.0 — publicités de tous les pays, mises à jour silencieuses
 
 - **Catalogue de listes** (`crates/adzero-update/catalog.toml`) : 4 listes

@@ -444,3 +444,60 @@ fn appareils_appaires() {
         Err(StoreError::NotFound(_))
     ));
 }
+
+#[test]
+fn appareils_vus_sur_le_reseau() {
+    let mut store = Store::open_in_memory().unwrap();
+    let tv: std::net::IpAddr = "192.168.1.23".parse().unwrap();
+    let phone: std::net::IpAddr = "::ffff:192.168.1.40".parse().unwrap();
+    store
+        .record_network_clients(&[(tv, 10), (phone, 2)], NOW)
+        .unwrap();
+    store.record_network_clients(&[(tv, 5)], NOW + 60).unwrap();
+    let clients = store.network_clients().unwrap();
+    assert_eq!(clients.len(), 2);
+    assert_eq!(clients[0].address, tv, "le plus récent d'abord");
+    assert_eq!(
+        (clients[0].queries, clients[0].first_seen, clients[0].last_seen),
+        (15, NOW, NOW + 60)
+    );
+    assert_eq!(
+        clients[1].address,
+        "192.168.1.40".parse::<std::net::IpAddr>().unwrap(),
+        "forme canonique"
+    );
+
+    store
+        .set_network_client_details(tv, Some("a4:5e:60:11:22:33"), Some("lgwebostv.lan"), NOW + 61)
+        .unwrap();
+    // Un nom cherché sans succès n'efface pas celui déjà connu.
+    store
+        .set_network_client_details(tv, None, None, NOW + 120)
+        .unwrap();
+    let c = &store.network_clients().unwrap()[0];
+    assert_eq!(
+        (c.mac.as_deref(), c.hostname.as_deref(), c.named_at),
+        (Some("a4:5e:60:11:22:33"), Some("lgwebostv.lan"), Some(NOW + 120))
+    );
+    assert_eq!(c.device, None);
+
+    // Déclaré à cette adresse : l'appareil est relié.
+    let device = store
+        .add_device("Salon", adzero_core::DeviceKind::Webos, NOW)
+        .unwrap();
+    store.set_device_address(device.id, Some(tv)).unwrap();
+    assert_eq!(store.network_clients().unwrap()[0].device, Some(device.id));
+
+    assert_eq!(store.purge_network_clients_before(NOW + 30).unwrap(), 1);
+    assert_eq!(store.network_clients().unwrap().len(), 1);
+
+    // Borne : les plus anciens partent.
+    let many: Vec<_> = (0..adzero_storage::MAX_NETWORK_CLIENTS as u32 + 10)
+        .map(|i| (std::net::IpAddr::V4(std::net::Ipv4Addr::from(0x0A00_0000 + i)), 1))
+        .collect();
+    store.record_network_clients(&many, NOW + 200).unwrap();
+    assert_eq!(
+        store.network_clients().unwrap().len(),
+        adzero_storage::MAX_NETWORK_CLIENTS
+    );
+}

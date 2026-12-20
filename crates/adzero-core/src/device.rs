@@ -101,6 +101,41 @@ slug_enum! {
 }
 
 impl DeviceKind {
+    /// Le type que laisse deviner le nom d'un appareil sur le réseau (celui
+    /// que lui donne le routeur : `LGwebOSTV`, `iPhone-de-Max`...), s'il le
+    /// laisse deviner. Une simple suggestion : l'utilisateur choisit.
+    pub fn guess_from_name(name: &str) -> Option<DeviceKind> {
+        let name = name.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| name.contains(w));
+        if has(&["webos", "lgwebostv", "lg-tv", "lgtv"]) {
+            Some(DeviceKind::Webos)
+        } else if has(&["tizen"]) || (has(&["samsung"]) && has(&["tv"])) {
+            Some(DeviceKind::Tizen)
+        } else if has(&["appletv", "apple-tv"]) {
+            Some(DeviceKind::AppleTv)
+        } else if has(&["iphone"]) {
+            Some(DeviceKind::Iphone)
+        } else if has(&["ipad"]) {
+            Some(DeviceKind::Ipad)
+        } else if has(&["googletv", "google-tv", "chromecast"]) {
+            Some(DeviceKind::GoogleTv)
+        } else if has(&[
+            "androidtv",
+            "android-tv",
+            "bravia",
+            "shield",
+            "mibox",
+            "mi-box",
+            "firetv",
+            "fire-tv",
+        ]) && !has(&["iphone", "ipad"])
+        {
+            Some(DeviceKind::AndroidTv)
+        } else {
+            None
+        }
+    }
+
     /// Le nom affiché à l'utilisateur.
     pub const fn label(self) -> &'static str {
         match self {
@@ -198,6 +233,21 @@ pub struct Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn type_devine_d_apres_le_nom() {
+        let guess = DeviceKind::guess_from_name;
+        assert_eq!(guess("LGwebOSTV.lan"), Some(DeviceKind::Webos));
+        assert_eq!(guess("Samsung-TV-Salon"), Some(DeviceKind::Tizen));
+        assert_eq!(guess("iPhone-de-Max.home"), Some(DeviceKind::Iphone));
+        assert_eq!(guess("iPad"), Some(DeviceKind::Ipad));
+        assert_eq!(guess("Apple-TV-Chambre"), Some(DeviceKind::AppleTv));
+        assert_eq!(guess("Chromecast"), Some(DeviceKind::GoogleTv));
+        assert_eq!(guess("BRAVIA-4K"), Some(DeviceKind::AndroidTv));
+        assert_eq!(guess("Galaxy-S24"), None);
+        assert_eq!(guess("samsung-galaxy"), None);
+        assert_eq!(guess(""), None);
+    }
 
     #[test]
     fn identifiant_texte_aller_retour() {

@@ -6,7 +6,7 @@ propriétés de sûreté doivent tenir.
 
 | Cible | Entrée | Propriétés vérifiées |
 |---|---|---|
-| `dns` | requêtes et réponses DNS | SERVFAIL et réponse de blocage répondent à la requête (identifiant, question) |
+| `dns` | requêtes et réponses DNS, réponses PTR (noms des appareils) | SERVFAIL et réponse de blocage répondent à la requête (identifiant, question) ; un nom d'appareil lu est un nom d'hôte valide |
 | `tunnel` | paquets IPv4 et IPv6 du tunnel | un datagramme lu se reconstruit à l'identique, sens inversé |
 | `lists` | listes de filtrage, noms de domaine | aucune règle d'un seul label ; domaines essentiels jamais bloqués ; forme canonique stable |
 | `http` | octets reçus par le serveur HTTP de la passerelle | réponses HTTP/1.1 bien formées |

@@ -25,7 +25,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use thiserror::Error;
 
 /// La version du schéma que cette version d'ADZERO sait lire.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_initial.sql"),
@@ -33,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_list_sources.sql"),
     include_str!("../migrations/0004_api_clients.sql"),
     include_str!("../migrations/0005_list_signatures.sql"),
+    include_str!("../migrations/0006_network_clients.sql"),
 ];
 
 const PAUSED_UNTIL: &str = "protection.paused_until";
@@ -183,6 +184,30 @@ pub struct ApiClient {
     /// Dernière requête (à la minute près).
     pub last_seen: Option<UnixSeconds>,
 }
+
+/// Un appareil vu sur le réseau domestique (il a interrogé la passerelle).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkClient {
+    /// Son adresse IP.
+    pub address: IpAddr,
+    /// Première requête vue.
+    pub first_seen: UnixSeconds,
+    /// Dernière requête vue (à quelques secondes près).
+    pub last_seen: UnixSeconds,
+    /// Requêtes DNS reçues.
+    pub queries: u64,
+    /// Adresse matérielle (`aa:bb:cc:dd:ee:ff`), si la passerelle la connaît.
+    pub mac: Option<String>,
+    /// Nom donné par le routeur (DNS inverse), s'il y en a un.
+    pub hostname: Option<String>,
+    /// Dernière recherche de son nom.
+    pub named_at: Option<UnixSeconds>,
+    /// L'appareil déclaré à cette adresse, s'il y en a un.
+    pub device: Option<DeviceId>,
+}
+
+/// Au plus autant d'appareils vus gardés (les plus anciens partent d'abord).
+pub const MAX_NETWORK_CLIENTS: usize = 1024;
 
 /// La base locale.
 pub struct Store {
@@ -818,6 +843,90 @@ impl Store {
             .query_map([limit], |row| Ok((row.get(0)?, detection_from_row(row)?)))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
+    }
+
+    /// Note les requêtes reçues de chaque adresse depuis le dernier appel.
+    pub fn record_network_clients(&mut self, seen: &[(IpAddr, u64)], now: UnixSeconds) -> Result<()> {
+        if seen.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut upsert = tx.prepare_cached(
+                "INSERT INTO network_clients (address, first_seen, last_seen, queries) VALUES (?1, ?2, ?2, ?3)
+                 ON CONFLICT (address) DO UPDATE SET last_seen = ?2, queries = queries + ?3",
+            )?;
+            for (address, queries) in seen {
+                upsert.execute(params![address.to_canonical().to_string(), now, signed(*queries)])?;
+            }
+        }
+        // Borne : les appareils vus le moins récemment partent d'abord.
+        tx.execute(
+            "DELETE FROM network_clients WHERE address IN
+               (SELECT address FROM network_clients ORDER BY last_seen DESC LIMIT -1 OFFSET ?1)",
+            [MAX_NETWORK_CLIENTS as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Enregistre l'adresse matérielle et le nom trouvés pour `address`
+    /// (`hostname` à `None` : cherché, pas trouvé).
+    pub fn set_network_client_details(
+        &self,
+        address: IpAddr,
+        mac: Option<&str>,
+        hostname: Option<&str>,
+        now: UnixSeconds,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE network_clients SET mac = coalesce(?2, mac), hostname = coalesce(?3, hostname), named_at = ?4
+             WHERE address = ?1",
+            params![address.to_canonical().to_string(), mac, hostname, now],
+        )?;
+        Ok(())
+    }
+
+    /// Les appareils vus sur le réseau, les plus récents d'abord, avec
+    /// l'appareil déclaré à la même adresse.
+    pub fn network_clients(&self) -> Result<Vec<NetworkClient>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.address, c.first_seen, c.last_seen, c.queries, c.mac, c.hostname, c.named_at, d.id
+             FROM network_clients c LEFT JOIN devices d ON d.address = c.address
+             ORDER BY c.last_seen DESC, c.address",
+        )?;
+        let clients = stmt
+            .query_map([], |row| {
+                Ok(NetworkClient {
+                    address: parse_column(row, 0)?,
+                    first_seen: row.get(1)?,
+                    last_seen: row.get(2)?,
+                    queries: unsigned(row.get(3)?),
+                    mac: row.get(4)?,
+                    hostname: row.get(5)?,
+                    named_at: row.get(6)?,
+                    device: row
+                        .get::<_, Option<String>>(7)?
+                        .map(|id| id.parse::<DeviceId>())
+                        .transpose()
+                        .map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                7,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(clients)
+    }
+
+    /// Oublie les appareils qui n'ont rien demandé depuis `before`.
+    pub fn purge_network_clients_before(&self, before: UnixSeconds) -> Result<usize> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM network_clients WHERE last_seen < ?1", [before])?)
     }
 
     /// Supprime les détections antérieures à `before` ; les statistiques

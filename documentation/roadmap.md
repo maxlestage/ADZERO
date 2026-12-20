@@ -7,7 +7,7 @@ n'apporte rien et chaque crate doit être indépendante, testée et documentée.
 |---|---|---|
 | 1. ADZERO CORE | Architecture Rust, types, décision, configuration, stockage | **Livrée (0.1.0)** |
 | 2. ADZERO NETWORK | Résolveur DNS filtrant, listes, anti-traqueurs, exceptions par appareil | **Livrée (0.2.0, mises à jour des listes en 0.3.0)** |
-| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0) ; mesures sur le matériel de référence à faire |
+| 3. ADZERO GATEWAY | Passerelle Linux, appareils du réseau, interface d'administration | Service systemd et API locale (0.4.0), paquets Debian (0.5.0), appareils du réseau découverts et déclarés d'un geste (0.12.0) ; mesures sur le matériel de référence à faire |
 | 4. ADZERO ANDROID | Android et Android TV, `VpnService`, mode VPN permanent | Moteur lié à Kotlin (0.6.0), application `VpnService` (0.7.0) ; essais sur appareils réels à faire |
 | 5. ADZERO APPLE | iPhone, iPad, Apple TV, Network Extension autorisées | Moteur lié à Swift, XCFramework iOS (0.6.0), application iOS et iPadOS avec Network Extension (0.8.0) ; essais sur appareils réels et tvOS à faire |
 | 6. ADZERO DETECTOR | Détection et classification des événements accessibles | À faire |
@@ -72,6 +72,5 @@ la CI.
 
 ## Crates prévues ensuite
 
-`adzero-devices` (phase 3) ;
 `adzero-detector`, `adzero-classifier`, `adzero-vision`, `adzero-audio`
 (phases 6-7) ; `adzero-sync`, `adzero-telemetry` (phase 8).

@@ -222,6 +222,19 @@ struct ServeArgs {
         value_name = "OUI/NON"
     )]
     catalog: bool,
+    /// Note les appareils du réseau local qui interrogent la passerelle
+    /// (adresse, adresse matérielle, nom donné par le routeur ; jamais ce
+    /// qu'ils demandent) : `adzero device discovered`. ADZERO_DISCOVERY=0
+    /// pour s'en passer.
+    #[arg(
+        long,
+        env = "ADZERO_DISCOVERY",
+        default_value_t = true,
+        action = clap::ArgAction::Set,
+        value_parser = clap::builder::BoolishValueParser::new(),
+        value_name = "OUI/NON"
+    )]
+    discovery: bool,
     /// Intervalle de mise à jour des listes téléchargées, en heures (0 : jamais).
     #[arg(long, env = "ADZERO_UPDATE_HOURS", default_value_t = 24)]
     update_hours: u32,
@@ -333,6 +346,9 @@ enum DeviceCommand {
     },
     /// Liste les appareils.
     List,
+    /// Les appareils vus sur le réseau (ils interrogent la passerelle), avec
+    /// leur nom donné par le routeur et la commande pour les déclarer.
+    Discovered,
     /// Renomme un appareil.
     Rename {
         /// Nom actuel ou début de l'identifiant.
@@ -652,6 +668,47 @@ fn device(store: &Store, command: DeviceCommand, now: i64) -> CliResult {
                 );
             }
         }
+        DeviceCommand::Discovered => {
+            let clients = store.network_clients()?;
+            if clients.is_empty() {
+                println!(
+                    "Aucun appareil vu pour l'instant : la passerelle note ceux du réseau local \
+                     qui l'interrogent (service en marche, DNS du routeur réglé sur la passerelle)."
+                );
+            }
+            let devices = store.devices()?;
+            for c in clients {
+                let name = c.hostname.as_deref().unwrap_or("(nom inconnu)");
+                let state = match c.device.and_then(|id| devices.iter().find(|d| d.id == id)) {
+                    Some(d) => format!("déclaré : {}", d.name),
+                    None => "non déclaré".to_owned(),
+                };
+                println!(
+                    "{:<16} {:<28} {:<17} {:>7} req.  vu {}  {state}",
+                    c.address.to_string(),
+                    name,
+                    c.mac.as_deref().unwrap_or("—"),
+                    c.queries,
+                    format_age(now - c.last_seen),
+                );
+                if c.device.is_none() {
+                    let label = c
+                        .hostname
+                        .as_deref()
+                        .map(|h| h.split('.').next().unwrap_or(h).to_owned())
+                        .unwrap_or_else(|| format!("Appareil {}", c.address));
+                    let kind = c
+                        .hostname
+                        .as_deref()
+                        .and_then(DeviceKind::guess_from_name)
+                        .unwrap_or(DeviceKind::Other);
+                    println!(
+                        "{:<16} adzero device add \"{label}\" --kind {kind} --address {}",
+                        "", c.address
+                    );
+                }
+            }
+        }
         DeviceCommand::Address {
             device,
             address,
@@ -945,6 +1002,7 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
         api,
         control,
         catalog,
+        discovery,
     } = args;
     let upstream = upstream.ok_or(
         "résolveur amont manquant : --upstream ADRESSE, ou ADZERO_UPSTREAM \
@@ -1007,7 +1065,15 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
             list.skipped
         );
     }
-    let server = Server::start(Config::new(listen, upstream), filter, records).map_err(|e| {
+    let config = Config::new(listen, upstream);
+    if discovery {
+        maintenance.clients = Some(config.clients.clone());
+        let db = db.to_owned();
+        std::thread::Builder::new()
+            .name("adzero-discovery".to_owned())
+            .spawn(move || discovery_loop(&db, upstream))?;
+    }
+    let server = Server::start(config, filter, records).map_err(|e| {
         let hint = if listen.port() < 1024 {
             " (le port 53 demande les droits d'administration ou la capacité CAP_NET_BIND_SERVICE)"
         } else {
@@ -1072,6 +1138,24 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
 
 /// Met à jour les listes téléchargées, puis recommence après `every`. La
 /// passerelle relit d'elle-même les fichiers installés.
+/// Complète chaque minute les appareils vus : adresse matérielle (table ARP)
+/// et nom donné par le routeur (DNS inverse vers le résolveur amont).
+fn discovery_loop(db: &Path, upstream: SocketAddr) {
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+        let arp = std::fs::read_to_string("/proc/net/arp")
+            .map(|t| adzero_network::discovery::parse_arp(&t))
+            .unwrap_or_default();
+        let result = Store::open(db).map_err(|e| e.to_string()).and_then(|store| {
+            adzero_network::discovery::enrich(&store, upstream, &arp, Duration::from_secs(2), now())
+                .map_err(|e| e.to_string())
+        });
+        if let Err(e) = result {
+            eprintln!("adzero : appareils du réseau non complétés : {e}");
+        }
+    }
+}
+
 fn update_loop(db: &Path, dir: &ListDir, every: Duration) {
     loop {
         match Store::open(db) {

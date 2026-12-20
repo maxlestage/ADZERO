@@ -357,3 +357,26 @@ fn arret_propre_avec_la_boucle_de_maintenance() {
     handle.join().unwrap();
     gw.server.take().unwrap().stop();
 }
+
+#[test]
+fn appareils_du_reseau_enregistres() {
+    let upstream = Upstream::start();
+    let dir = Dir::new("clients-db");
+    let path = dir.0.join("adzero.db");
+    let mut gw = gateway("clients", upstream.addr, Store::open(&path).unwrap());
+    let admin = Store::open(&path).unwrap();
+    let log = adzero_network::discovery::ClientLog::default();
+    gw.maintenance.clients = Some(log.clone());
+    // Le serveur note ses clients du réseau local (pas la boucle locale des essais).
+    assert!(!gw.udp(&build_query(1, "example.org", qtype::A)).is_empty());
+    log.note("192.168.1.23".parse().unwrap());
+    log.note("192.168.1.23".parse().unwrap());
+    let now = adzero_core::time::now();
+    gw.maintenance.flush_clients(now).unwrap();
+    let clients = admin.network_clients().unwrap();
+    assert_eq!(clients.len(), 1, "127.0.0.1 n'est pas un appareil du réseau");
+    assert_eq!(
+        (clients[0].address.to_string().as_str(), clients[0].queries),
+        ("192.168.1.23", 2)
+    );
+}

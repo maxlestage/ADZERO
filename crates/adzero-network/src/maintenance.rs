@@ -90,8 +90,11 @@ pub struct Maintenance {
     /// Intervalle de rechargement des listes et de la configuration.
     pub refresh: Duration,
     /// Durée de conservation de l'historique détaillé ; les statistiques
-    /// agrégées sont gardées.
+    /// agrégées sont gardées. Vaut aussi pour les appareils vus sur le réseau.
     pub retention_days: u32,
+    /// Les appareils du réseau vus par le serveur, écrits dans la base à
+    /// chaque rechargement (`Config::clients`).
+    pub clients: Option<crate::discovery::ClientLog>,
 }
 
 impl Maintenance {
@@ -124,6 +127,7 @@ impl Maintenance {
             pending: Vec::new(),
             refresh: Duration::from_secs(5),
             retention_days: DEFAULT_RETENTION_DAYS,
+            clients: None,
         };
         maintenance
             .reload_lists()
@@ -249,10 +253,20 @@ impl Maintenance {
         }
     }
 
-    /// Supprime l'historique détaillé plus ancien que la durée de conservation.
+    /// Supprime l'historique détaillé plus ancien que la durée de conservation,
+    /// et oublie les appareils qui n'ont rien demandé depuis.
     pub fn purge(&self, now: UnixSeconds) -> Result<usize, StoreError> {
-        self.store
-            .purge_detections_before(now - i64::from(self.retention_days) * DAY)
+        let before = now - i64::from(self.retention_days) * DAY;
+        self.store.purge_network_clients_before(before)?;
+        self.store.purge_detections_before(before)
+    }
+
+    /// Écrit les appareils du réseau vus depuis la dernière fois.
+    pub fn flush_clients(&mut self, now: UnixSeconds) -> Result<(), StoreError> {
+        let Some(log) = &self.clients else {
+            return Ok(());
+        };
+        self.store.record_network_clients(&log.take(), now)
     }
 
     /// Boucle de maintenance, jusqu'à ce que `stop` passe à vrai.
@@ -269,6 +283,9 @@ impl Maintenance {
             if last_refresh.elapsed() >= self.refresh {
                 if let Err(e) = self.refresh(now()) {
                     eprintln!("adzero : configuration non relue : {e}");
+                }
+                if let Err(e) = self.flush_clients(now()) {
+                    eprintln!("adzero : appareils du réseau non enregistrés : {e}");
                 }
                 last_refresh = Instant::now();
             }

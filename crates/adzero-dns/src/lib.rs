@@ -19,6 +19,7 @@
 //! de cache est courte ([`BLOCK_TTL`]) pour qu'une exception ajoutée par
 //! l'utilisateur prenne effet vite.
 
+pub mod reverse;
 pub mod tunnel;
 
 use adzero_rules::{Domain, DomainError};

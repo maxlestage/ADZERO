@@ -25,15 +25,24 @@ function freePort() {
   });
 }
 
-/** Une requête DNS A pour `name`, et la réponse (code de retour). */
-function dnsQuery(port, name) {
+/** Une adresse IPv4 privée de cette machine (réseau local), s'il y en a une. */
+function lanAddress() {
+  const all = Object.values(os.networkInterfaces()).flat();
+  const lan = all.find((a) => a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address));
+  return lan ? lan.address : null;
+}
+
+/** Une requête DNS A pour `name`, et la réponse (code de retour) ; envoyée
+ * depuis l'adresse `from` si elle est donnée (un « appareil du réseau »). */
+function dnsQuery(port, name, from) {
   const labels = name.split('.').map((l) => Buffer.concat([Buffer.from([l.length]), Buffer.from(l)]));
   const packet = Buffer.concat([Buffer.from([0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]), ...labels, Buffer.from([0, 0, 1, 0, 1])]);
   return new Promise((resolve) => {
     const socket = dgram.createSocket('udp4');
     const timer = setTimeout(() => { socket.close(); resolve(null); }, 3000);
     socket.on('message', (msg) => { clearTimeout(timer); socket.close(); resolve(msg[3] & 0x0f); });
-    socket.send(packet, port, '127.0.0.1');
+    const send = () => socket.send(packet, port, '127.0.0.1');
+    if (from) socket.bind({ address: from }, send); else send();
   });
 }
 
@@ -51,6 +60,9 @@ function dnsQuery(port, name) {
   // Deux blocages réels, enregistrés par la passerelle (toutes les 5 s).
   ok(await dnsQuery(dnsPort, 'pubs.exemple.com') !== null, 'requête DNS bloquée servie');
   await dnsQuery(dnsPort, 'traqueur.exemple.net');
+  // Un appareil du réseau local (adresse privée de la machine) : noté par la passerelle.
+  const lan = lanAddress();
+  if (lan) await dnsQuery(dnsPort, 'pubs.exemple.com', lan);
   await sleep(6000);
 
   const origin = `http://127.0.0.1:${apiPort}`;
@@ -141,6 +153,16 @@ function dnsQuery(port, name) {
   ok((await toast("n'est plus filtré")).includes("Télé du salon n'est plus filtré"), 'appareil exclu du filtrage');
   ok(cli('device', 'list').includes('exclu'), "exclusion enregistrée par la passerelle");
   ok((await page.textContent('#clients')).includes('cet appareil'), 'cet appareil reconnu parmi les accès');
+  if (lan) {
+    ok((await page.textContent('#seen')).includes(lan), `appareil vu sur le réseau (${lan})`);
+    await page.click(`#seen button[aria-label="Déclarer ${lan}"]`);
+    ok((await toast('déclaré')).includes('déclaré'), 'appareil vu déclaré d\'un geste');
+    await page.waitForFunction((a) => document.querySelector('#devices').textContent.includes(a), lan);
+    ok(cli('device', 'list').includes(lan), 'appareil déclaré sur la passerelle, avec son adresse');
+    ok((await page.textContent('#seen')).includes('Aucun nouvel appareil'), 'plus rien à déclarer');
+  } else {
+    console.log("sauté : aucune adresse privée sur cette machine (appareils vus sur le réseau)");
+  }
   await page.click('#new-code');
   await page.waitForSelector('#code-card:not([hidden])');
   ok(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(await page.textContent('#code')), 'code pour un autre appareil');

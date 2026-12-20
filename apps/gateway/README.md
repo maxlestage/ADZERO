@@ -92,6 +92,24 @@ son adresse dans le routeur puis :
 sudo -u adzero adzero device add "Salon" --kind tizen --address 192.168.1.20
 ```
 
+## Appareils du réseau
+
+La passerelle note les appareils du réseau local qui l'interrogent : leur
+adresse, le nombre de requêtes, leur adresse matérielle (table ARP) et le nom
+que leur donne le routeur (DNS inverse). Jamais ce qu'ils demandent.
+
+```sh
+sudo -u adzero adzero device discovered
+# 192.168.1.23     lgwebostv.lan   a4:5e:60:11:22:33   1520 req.  vu à l'instant  non déclaré
+#                  adzero device add "lgwebostv" --kind webos --address 192.168.1.23
+```
+
+Le centre de contrôle les montre dans l'onglet Appareils (« Vus sur le
+réseau ») : « Déclarer » les ajoute d'un geste, avec un type deviné d'après
+leur nom ; on peut ensuite les renommer ou les exclure du filtrage. Ils sont
+oubliés au bout de la durée de conservation de l'historique
+(`ADZERO_RETENTION_DAYS`) ; `ADZERO_DISCOVERY=0` s'en passe.
+
 ## Ce que le service peut faire
 
 L'unité [`systemd/adzero.service`](systemd/adzero.service) accorde le

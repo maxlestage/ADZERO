@@ -92,6 +92,7 @@ plateformes, listes, journal de sécurité, déconnexion).
 | GET | `/status` | | Protection, appareils, statistiques, catalogue |
 | GET | `/statistics` | | Statistiques cumulées |
 | GET | `/devices` | | Appareils |
+| GET | `/network/clients` | | Appareils vus sur le réseau (ils interrogent la passerelle) : `address`, `hostname` (donné par le routeur), `mac`, `first_seen`, `last_seen`, `queries`, `device` (identifiant de l'appareil déclaré à cette adresse, sinon `null`), `suggested_name`, `suggested_kind` ; à déclarer avec `POST /devices` |
 | POST | `/devices` | `{"name", "kind", "address"?}` | Ajoute un appareil (201) |
 | GET | `/devices/{id}` | | Un appareil |
 | PATCH | `/devices/{id}` | `{"name"?, "excluded"?, "address"?}` | Modifie ; `"address": null` retire l'adresse |

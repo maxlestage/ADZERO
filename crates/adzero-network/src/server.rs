@@ -42,6 +42,8 @@ pub struct Config {
     pub workers: usize,
     /// Nombre maximal de connexions TCP simultanées.
     pub max_tcp: usize,
+    /// Les appareils du réseau local qui interrogent le serveur.
+    pub clients: crate::discovery::ClientLog,
 }
 
 impl Config {
@@ -54,6 +56,7 @@ impl Config {
             timeout: Duration::from_secs(2),
             workers: 16,
             max_tcp: 64,
+            clients: crate::discovery::ClientLog::default(),
         }
     }
 }
@@ -171,6 +174,7 @@ fn udp_receiver(shared: &Shared, socket: &UdpSocket, jobs: &SyncSender<(Vec<u8>,
             Err(_) => continue,
         };
         let packet = &buf[..len];
+        shared.config.clients.note(client.ip());
         match shared.filter.get().evaluate(packet, client.ip(), now()) {
             Evaluation::Block { response, record } => {
                 let _ = socket.send_to(&response, client);
@@ -308,6 +312,7 @@ fn tcp_connection(shared: &Shared, mut stream: TcpStream, client: IpAddr) -> io:
         let mut packet = vec![0u8; usize::from(u16::from_be_bytes(len))];
         stream.read_exact(&mut packet)?;
 
+        shared.config.clients.note(client);
         let reply = match shared.filter.get().evaluate(&packet, client, now()) {
             Evaluation::Block { response, record } => {
                 shared.record(record);

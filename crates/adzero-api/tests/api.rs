@@ -424,3 +424,47 @@ fn echange_http() {
 
     server.stop();
 }
+
+#[test]
+fn appareils_vus_sur_le_reseau() {
+    let mut h = Harness::new("reseau");
+    let tv: std::net::IpAddr = "192.168.1.23".parse().unwrap();
+    let other: std::net::IpAddr = "192.168.1.30".parse().unwrap();
+    let store = h.api.store_mut();
+    store
+        .record_network_clients(&[(tv, 12), (other, 1)], NOW)
+        .unwrap();
+    store
+        .set_network_client_details(tv, Some("a4:5e:60:11:22:33"), Some("lgwebostv.lan"), NOW)
+        .unwrap();
+    let list = h.ok("GET", "/api/v1/network/clients", None);
+    let tv_json = list["clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["address"] == "192.168.1.23")
+        .unwrap()
+        .clone();
+    assert_eq!(tv_json["hostname"], "lgwebostv.lan");
+    assert_eq!(tv_json["suggested_name"], "lgwebostv");
+    assert_eq!(tv_json["suggested_kind"], "webos");
+    assert_eq!(tv_json["queries"], 12);
+    assert_eq!(tv_json["device"], Value::Null);
+
+    // Déclaré d'un geste avec la suggestion : il est relié.
+    let device = h.ok(
+        "POST",
+        "/api/v1/devices",
+        Some(json!({ "name": "lgwebostv", "kind": "webos", "address": "192.168.1.23" })),
+    );
+    let list = h.ok("GET", "/api/v1/network/clients", None);
+    let linked = list["clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["address"] == "192.168.1.23")
+        .unwrap()
+        .clone();
+    assert_eq!(linked["device"], device["id"]);
+    assert_eq!(h.call("POST", "/api/v1/network/clients", None).status, 405);
+}
