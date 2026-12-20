@@ -178,7 +178,10 @@ function dnsQuery(port, name, from) {
   ok((await page.textContent('#events')).length > 0, 'journal de sécurité');
   const diagnostic = await page.textContent('#diagnostics');
   ok(diagnostic.includes('1 liste locale (fichiers)') && diagnostic.includes('La protection est active'), 'diagnostic affiché');
-  ok((await page.$$('#diagnostics li.warning .sub')).length > 0, 'diagnostic : quoi faire pour chaque point à surveiller');
+  // Chaque point à surveiller ou à corriger dit quoi faire ; un point en ordre, non.
+  const problems = (await page.$$('#diagnostics li.warning, #diagnostics li.error')).length;
+  ok((await page.$$('#diagnostics li.warning .sub, #diagnostics li.error .sub')).length === problems
+    && (await page.$$('#diagnostics li.ok .sub')).length === 0, 'diagnostic : quoi faire pour chaque point à surveiller');
   if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-reglages.png'), fullPage: true });
 
   // Hors ligne : l'interface et les dernières données restent lisibles.
