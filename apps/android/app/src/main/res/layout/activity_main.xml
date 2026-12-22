@@ -33,6 +33,15 @@
             android:textColor="#FFB74D"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/lockdown_warning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingVertical="8dp"
+            android:text="@string/lockdown_warning"
+            android:textColor="#FFB74D"
+            android:visibility="gone" />
+
         <Button
             android:id="@+id/toggle"
             android:layout_width="match_parent"

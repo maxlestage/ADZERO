@@ -1,0 +1,11 @@
+! Règles cosmétiques et de script : toutes écartées.
+lemonde.fr#$#abort-on-property-read adsShown
+chzzk.naver.com#$?#.webplayer > .wpc { remove: true; }
+olx.ba#%#//scriptlet('abort-on-property-read', 'x')
+a.com#@$#.x { display: none; }
+a.com#@%#//scriptlet('x')
+a.com#@?#.x:has(.y)
+tapeciarnia.pl#?@#.x
+example.com$$script[tag-content="ads"]
+example.com##.banner
+0.0.0.0 pubs.exemple.com # commentaire

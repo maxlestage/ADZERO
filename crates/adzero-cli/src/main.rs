@@ -21,8 +21,8 @@ use adzero_rules::{AllowOrigin, Domain, ListCategory, RuleSet, Verdict, parse_li
 use adzero_security::{PublicKey, SecretKey, trusted_comment};
 use adzero_storage::{ListSource, Store};
 use adzero_update::{
-    HttpFetcher, ListDir, OFFERED_SETTING, Profile, UpdateOutcome, add_catalog, catalog, check_url, rollback,
-    update, update_all,
+    HttpFetcher, ListDir, OFFERED_SETTING, Profile, Rejection, UpdateOutcome, add_catalog, catalog,
+    check_url, rollback, update, update_all,
 };
 use clap::{Parser, Subcommand};
 
@@ -135,27 +135,35 @@ struct UpgradeArgs {
     /// Vérifie seulement : n'installe rien.
     #[arg(long)]
     check: bool,
-    /// Mise à jour automatique ; ADZERO_AUTO_UPGRADE=0 la coupe (`--check` reste possible).
+    /// Mise à jour automatique : 1 (oui) ou 0 (non). Sinon la variable
+    /// ADZERO_AUTO_UPGRADE (environnement, puis fichier de configuration ;
+    /// absente ou vide : oui). ADZERO_AUTO_UPGRADE=0 la coupe (`--check`
+    /// reste possible) ; `--auto 1` installe quand même, à la main.
     #[arg(
         long,
-        env = "ADZERO_AUTO_UPGRADE",
-        default_value_t = true,
         action = clap::ArgAction::Set,
-        value_parser = clap::builder::BoolishValueParser::new(),
+        value_parser = parse_switch,
         value_name = "OUI/NON"
     )]
-    auto: bool,
-    /// Adresse des publications (terminée par /).
-    #[arg(long, env = "ADZERO_UPGRADE_URL", default_value = adzero_update::release::DEFAULT_RELEASES_URL)]
-    url: String,
-    /// Clé publique des publications : fichier .pub ou ligne en base64.
+    auto: Option<bool>,
+    /// Adresse des publications, terminée par / (sinon ADZERO_UPGRADE_URL, le
+    /// fichier de configuration, ou les publications d'ADZERO).
+    #[arg(long, env = "ADZERO_UPGRADE_URL", value_name = "ADRESSE")]
+    url: Option<String>,
+    /// Clé publique des publications : fichier .pub ou ligne en base64 (sinon
+    /// ADZERO_UPGRADE_KEY, le fichier de configuration, ou
+    /// /usr/share/adzero/adzero.pub).
+    #[arg(long, env = "ADZERO_UPGRADE_KEY", value_name = "CLÉ")]
+    key: Option<String>,
+    /// Fichier de configuration du service, lu pour ce qui n'est pas donné
+    /// (comme le fait adzero-upgrade.service).
     #[arg(
         long,
-        env = "ADZERO_UPGRADE_KEY",
-        default_value = "/usr/share/adzero/adzero.pub",
-        value_name = "CLÉ"
+        env = "ADZERO_ENV_FILE",
+        default_value = "/etc/adzero/adzero.env",
+        value_name = "FICHIER"
     )]
-    key: String,
+    config: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -243,7 +251,7 @@ struct ServeArgs {
         env = "ADZERO_CATALOG",
         default_value_t = true,
         action = clap::ArgAction::Set,
-        value_parser = clap::builder::BoolishValueParser::new(),
+        value_parser = parse_switch_on_by_default,
         value_name = "OUI/NON"
     )]
     catalog: bool,
@@ -256,7 +264,7 @@ struct ServeArgs {
         env = "ADZERO_DISCOVERY",
         default_value_t = true,
         action = clap::ArgAction::Set,
-        value_parser = clap::builder::BoolishValueParser::new(),
+        value_parser = parse_switch_on_by_default,
         value_name = "OUI/NON"
     )]
     discovery: bool,
@@ -991,6 +999,33 @@ fn parse_dns_server(text: &str) -> Result<SocketAddr, String> {
         .map_err(|_| format!("« {text} » n'est pas une adresse (exemples : 192.168.1.1, 9.9.9.9:53)"))
 }
 
+/// Un réglage oui/non (option ou variable de /etc/adzero/adzero.env) : `1`/`0`,
+/// `oui`/`non`, `true`/`false`, `yes`/`no`, `on`/`off`, sans distinction de
+/// casse. Le même analyseur sert au service, à la mise à jour et au diagnostic.
+fn parse_switch(text: &str) -> Result<bool, String> {
+    match text.trim().to_lowercase().as_str() {
+        "1" | "oui" | "o" | "vrai" | "true" | "t" | "yes" | "y" | "on" => Ok(true),
+        "0" | "non" | "n" | "faux" | "false" | "f" | "no" | "off" => Ok(false),
+        _ => Err(format!("« {text} » : indiquer 1 (oui) ou 0 (non)")),
+    }
+}
+
+/// Un réglage oui/non facultatif : une valeur vide (`ADZERO_DISCOVERY=` dans
+/// /etc/adzero/adzero.env, que systemd transmet vide) compte comme absente,
+/// pour le service comme pour la mise à jour et le diagnostic.
+fn parse_optional_switch(text: &str) -> Result<Option<bool>, String> {
+    if text.trim().is_empty() {
+        Ok(None)
+    } else {
+        parse_switch(text).map(Some)
+    }
+}
+
+/// Un réglage oui/non du service, actif par défaut (vide : actif).
+fn parse_switch_on_by_default(text: &str) -> Result<bool, String> {
+    Ok(parse_optional_switch(text)?.unwrap_or(true))
+}
+
 /// « il y a 5 min », « il y a 3 j ».
 fn ago(now: i64, then: i64) -> String {
     match (now - then).max(0) {
@@ -1166,8 +1201,6 @@ fn serve(store: Store, db: &Path, args: ServeArgs) -> CliResult {
     Ok(())
 }
 
-/// Met à jour les listes téléchargées, puis recommence après `every`. La
-/// passerelle relit d'elle-même les fichiers installés.
 /// Complète chaque minute les appareils vus : adresse matérielle (table ARP)
 /// et nom donné par le routeur (DNS inverse vers le résolveur amont).
 fn discovery_loop(db: &Path, upstream: SocketAddr) {
@@ -1186,21 +1219,58 @@ fn discovery_loop(db: &Path, upstream: SocketAddr) {
     }
 }
 
+/// Met à jour les listes téléchargées, puis recommence après `every` (plus
+/// tôt après un échec : [`update_delay`]). La passerelle relit d'elle-même
+/// les fichiers installés.
 fn update_loop(db: &Path, dir: &ListDir, every: Duration) {
+    let mut failures: u32 = 0;
     loop {
-        match Store::open(db) {
+        let failed = match Store::open(db) {
             Ok(mut store) => match update_all(&mut store, dir, &HttpFetcher::default(), now()) {
                 Ok(outcomes) => {
-                    for (name, outcome) in outcomes {
-                        println!("{}", describe_update(&name, &outcome));
+                    for (name, outcome) in &outcomes {
+                        println!("{}", describe_update(name, outcome));
                     }
+                    outcomes
+                        .iter()
+                        .any(|(_, o)| matches!(o, UpdateOutcome::Failed(_)))
                 }
-                Err(e) => eprintln!("adzero : mise à jour des listes impossible : {e}"),
+                Err(e) => {
+                    eprintln!("adzero : mise à jour des listes impossible : {e}");
+                    true
+                }
             },
-            Err(e) => eprintln!("adzero : mise à jour des listes impossible : {e}"),
+            Err(e) => {
+                eprintln!("adzero : mise à jour des listes impossible : {e}");
+                true
+            }
+        };
+        failures = if failed { failures.saturating_add(1) } else { 0 };
+        let delay = update_delay(every, failures);
+        if failed && delay < every {
+            println!(
+                "Listes : nouvel essai dans {} min (téléchargement en échec).",
+                delay.as_secs() / 60
+            );
         }
-        std::thread::sleep(every);
+        std::thread::sleep(delay);
     }
+}
+
+/// Premier nouvel essai après un téléchargement des listes en échec.
+const UPDATE_RETRY: Duration = Duration::from_secs(5 * 60);
+
+/// Attente avant le passage suivant : `every` après un passage réussi ;
+/// après `failures` passages en échec de suite (réseau coupé au démarrage,
+/// serveur en panne), 5 min, puis le double à chaque échec, jamais plus que
+/// `every`. Ainsi, des listes jamais téléchargées ne restent pas vides un
+/// jour entier.
+fn update_delay(every: Duration, failures: u32) -> Duration {
+    if failures == 0 {
+        return every;
+    }
+    let factor = 1u32.checked_shl(failures - 1).unwrap_or(u32::MAX);
+    UPDATE_RETRY.saturating_mul(factor).min(every)
 }
 
 fn describe_update(name: &str, outcome: &UpdateOutcome) -> String {
@@ -1216,6 +1286,10 @@ fn describe_update(name: &str, outcome: &UpdateOutcome) -> String {
             ..
         } => format!("{name} : nouvelle version, {rules} règles (avant : {previous_rules})"),
         UpdateOutcome::Unchanged => format!("{name} : à jour"),
+        UpdateOutcome::Rejected(Rejection::RolledBack) => format!(
+            "{name} : retour arrière en vigueur, la version annulée n'est pas réinstallée ; \
+             la version en service reste (une nouvelle version de la source s'installera)"
+        ),
         UpdateOutcome::Rejected(r) => format!("{name} : version refusée, {r} ; la version en service reste"),
         UpdateOutcome::Failed(e) => format!("{name} : échec, {e} ; la version en service reste"),
     }
@@ -1317,7 +1391,14 @@ fn lists(store: &mut Store, db: &Path, command: ListsCommand, now: i64) -> CliRe
         ListsCommand::Remove { name } => {
             store.remove_list_source(&name)?;
             dir.remove(&name)?;
-            println!("Liste « {name} » supprimée.");
+            // Le service en marche ne recharge ses listes que quand un
+            // fichier change : celui qui disparaît n'en déclenche pas, ses
+            // règles partent au rechargement suivant (Maintenance::refresh).
+            println!(
+                "Liste « {name} » supprimée. Ses règles quittent le filtre au prochain rechargement \
+                 des listes (mise à jour d'une autre liste) ou au redémarrage de la passerelle \
+                 (sudo systemctl restart adzero)."
+            );
         }
         ListsCommand::Enable { name } => {
             store.set_list_source_enabled(&name, true)?;
@@ -1344,7 +1425,9 @@ fn lists(store: &mut Store, db: &Path, command: ListsCommand, now: i64) -> CliRe
             let mut failures = 0;
             for (name, outcome) in &outcomes {
                 println!("{}", describe_update(name, outcome));
-                if matches!(outcome, UpdateOutcome::Rejected(_) | UpdateOutcome::Failed(_)) {
+                // Un retour arrière en vigueur est le choix de l'utilisateur, pas un échec.
+                let held = matches!(outcome, UpdateOutcome::Rejected(Rejection::RolledBack));
+                if !held && matches!(outcome, UpdateOutcome::Rejected(_) | UpdateOutcome::Failed(_)) {
                     failures += 1;
                 }
             }
@@ -1411,16 +1494,22 @@ fn read_public_key(text: &str) -> Result<PublicKey, Box<dyn Error>> {
 }
 
 fn signature_path(file: &Path) -> PathBuf {
+    with_suffix(file, ".minisig")
+}
+
+/// `file` suivi de `suffix` : `publication-2026.12` → `publication-2026.12.key`
+/// (et non `publication-2026.key`, comme le ferait `with_extension`).
+fn with_suffix(file: &Path, suffix: &str) -> PathBuf {
     let mut name = file.as_os_str().to_owned();
-    name.push(".minisig");
+    name.push(suffix);
     PathBuf::from(name)
 }
 
 fn signature(command: SignatureCommand) -> CliResult {
     match command {
         SignatureCommand::Keygen { name } => {
-            let secret_path = name.with_extension("key");
-            let public_path = name.with_extension("pub");
+            let secret_path = with_suffix(&name, ".key");
+            let public_path = with_suffix(&name, ".pub");
             for path in [&secret_path, &public_path] {
                 if path.exists() {
                     return Err(format!("{} existe déjà : rien n'est écrasé", path.display()).into());
@@ -1507,32 +1596,65 @@ fn note_version_change(store: &Store) -> CliResult {
 /// Taille maximale d'un paquet téléchargé.
 const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
 
+/// Clé publique des publications installée par le paquet.
+const DEFAULT_UPGRADE_KEY: &str = "/usr/share/adzero/adzero.pub";
+
 fn upgrade(args: UpgradeArgs) -> CliResult {
-    use adzero_update::release::{Upgrade, check_upgrade, debian_arch};
+    use adzero_update::release::{DEFAULT_RELEASES_URL, Upgrade, check_upgrade, debian_arch};
 
     let current = env!("CARGO_PKG_VERSION");
-    if !args.auto && !args.check {
-        println!("Mise à jour automatique désactivée (ADZERO_AUTO_UPGRADE=0) ; version {current}.");
+    // Comme adzero-upgrade.service : ce qui n'est ni en option ni dans
+    // l'environnement est lu dans /etc/adzero/adzero.env (`sudo adzero upgrade`).
+    let file = read_env_file(&args.config);
+    let (auto, origin) = auto_upgrade(args.auto, &file, &args.config)?;
+    // Vides (`ADZERO_UPGRADE_URL=` transmis par systemd) : comme absentes.
+    let url = args
+        .url
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| file_setting(&file, "ADZERO_UPGRADE_URL"))
+        .unwrap_or_else(|| DEFAULT_RELEASES_URL.to_owned());
+    let key_name = args
+        .key
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| file_setting(&file, "ADZERO_UPGRADE_KEY"))
+        .unwrap_or_else(|| DEFAULT_UPGRADE_KEY.to_owned());
+    if !auto && !args.check {
+        println!(
+            "Mise à jour automatique désactivée ({origin}) ; version {current}, rien n'est installé.\n\
+             Installer quand même la dernière version : sudo adzero upgrade --auto 1 \
+             (vérifier seulement : adzero upgrade --check)."
+        );
         return Ok(());
     }
-    let key_text = if Path::new(&args.key).is_file() {
-        std::fs::read_to_string(&args.key)?
-    } else if args.key.starts_with("RW") {
-        args.key.clone()
+    if !args.check {
+        // Une installation interrompue (paquet décompressé, jamais configuré)
+        // est terminée avant tout : sinon le nouveau binaire se dirait « à
+        // jour » et le service garderait l'ancien code.
+        finish_configuration()?;
+    }
+    let installed_before = package_state();
+    let key_text = if Path::new(&key_name).is_file() {
+        std::fs::read_to_string(&key_name)?
+    } else if key_name.starts_with("RW") {
+        key_name.clone()
     } else {
         // Paquet construit sans clé de publication : rien ne peut être vérifié,
         // donc rien n'est installé.
         println!(
-            "Mises à jour automatiques inactives : aucune clé publique ({}) ; version {current}.",
-            args.key
+            "Mises à jour automatiques inactives : aucune clé publique ({key_name}) ; version {current}."
         );
         return Ok(());
     };
-    let key = PublicKey::parse(&key_text).map_err(|e| format!("clé publique {} : {e}", args.key))?;
+    let key = PublicKey::parse(&key_text).map_err(|e| format!("clé publique {key_name} : {e}"))?;
     let arch = debian_arch().ok_or("architecture sans paquet Debian")?;
     let fetcher = HttpFetcher::new(Duration::from_secs(300));
-    let outcome = check_upgrade(&fetcher, &args.url, &key, current, arch, MAX_PACKAGE_BYTES)
-        .map_err(|e| format!("mise à jour : {e} ; la version {current} reste"))?;
+    let outcome = check_upgrade(&fetcher, &url, &key, current, arch, MAX_PACKAGE_BYTES).map_err(|e| {
+        let state = package_state();
+        format!(
+            "mise à jour : {e} ; {}",
+            describe_failure(installed_before.as_ref(), state.as_ref(), current, None)
+        )
+    })?;
     let (version, file, package) = match outcome {
         Upgrade::UpToDate { latest } => {
             println!("À jour : version {current} (dernière publiée : {latest}).");
@@ -1564,35 +1686,245 @@ fn upgrade(args: UpgradeArgs) -> CliResult {
         if !has("Package: adzero") || !has(&format!("Version: {version}")) {
             return Err(format!("{file} : contenu inattendu ({})", fields.trim()).into());
         }
-        let status = std::process::Command::new("dpkg")
-            .arg("--install")
-            .arg(&path)
-            .status()?;
+        // Retiré (apt remove, apt purge) pendant le téléchargement : la
+        // volonté de l'administrateur l'emporte, rien n'est réinstallé.
+        if removed_meanwhile(installed_before.as_ref(), package_state().as_ref()) {
+            return Err("le paquet adzero a été retiré pendant le téléchargement".into());
+        }
+        let status = dpkg_command().arg("--install").arg(&path).status()?;
         if !status.success() {
             return Err(format!("dpkg --install {file} : {status}").into());
         }
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&dir);
-    result.map_err(|e| format!("mise à jour vers {version} : {e} ; la version {current} reste"))?;
+    if let Err(e) = result {
+        // Ce qui est réellement en place, selon dpkg : l'ancienne version,
+        // la nouvelle (configurée ou non), ou plus rien (paquet retiré).
+        let state = package_state();
+        let outcome = describe_failure(installed_before.as_ref(), state.as_ref(), current, Some(&version));
+        return Err(format!("mise à jour vers {version} : {e} ; {outcome}").into());
+    }
     println!("Mis à jour : {current} → {version}.");
     Ok(())
 }
 
-/// Les variables d'un fichier `CLÉ=valeur` (celui du service systemd).
+/// Le réglage de mise à jour automatique, et d'où il vient : option, sinon
+/// variable d'environnement, sinon fichier de configuration (comme
+/// adzero-upgrade.service), sinon oui. Une valeur vide compte comme absente,
+/// comme dans `adzero doctor` (`upgrade_check`).
+fn auto_upgrade(
+    option: Option<bool>,
+    file: &std::collections::HashMap<String, String>,
+    config: &Path,
+) -> Result<(bool, String), String> {
+    const NAME: &str = "ADZERO_AUTO_UPGRADE";
+    if let Some(auto) = option {
+        return Ok((auto, format!("--auto {}", u8::from(auto))));
+    }
+    let from_env = std::env::var(NAME).ok().filter(|v| !v.trim().is_empty());
+    let (value, origin) = match from_env {
+        Some(v) => (v.clone(), format!("{NAME}={v} dans l'environnement")),
+        None => match file_setting(file, NAME) {
+            Some(v) => (v.clone(), format!("{NAME}={v} dans {}", config.display())),
+            None => return Ok((true, format!("{NAME} absent"))),
+        },
+    };
+    let auto = parse_switch(&value).map_err(|e| format!("{origin} : {e}"))?;
+    Ok((auto, origin))
+}
+
+/// Ce qui reste en place après l'échec d'une mise à jour, d'après l'état du
+/// paquet avant (`before`) et maintenant (`now`) ; `version` : la version
+/// qu'on installait, si le paquet a été téléchargé.
+fn describe_failure(
+    before: Option<&PackageState>,
+    now: Option<&PackageState>,
+    current: &str,
+    version: Option<&str>,
+) -> String {
+    match now {
+        // Pas d'installation par paquet (binaire copié à la main) : rien n'a changé.
+        None if before.is_none() => format!("la version {current} reste"),
+        None => "le paquet adzero n'est plus installé : rien n'est réinstallé".to_owned(),
+        Some(state) if state.needs_configure() => format!(
+            "paquet {} décompressé mais pas configuré ({}) ; nouvel essai au prochain \
+             passage (ou : sudo dpkg --configure adzero)",
+            state.version, state.status
+        ),
+        Some(state) if state.status.ends_with(" installed") => {
+            if version == Some(state.version.as_str()) {
+                // dpkg a échoué après la configuration (un déclencheur, par exemple).
+                format!(
+                    "la version {} est pourtant installée et configurée ({}) ; détail : \
+                     /var/log/dpkg.log et sudo dpkg --audit",
+                    state.version, state.status
+                )
+            } else if state.version == current {
+                format!("la version {current} reste")
+            } else {
+                format!("version installée : {} ({})", state.version, state.status)
+            }
+        }
+        Some(state) if !state.wanted() || removed_meanwhile(before, now) => format!(
+            "le paquet adzero n'est plus installé ({}) : rien n'est réinstallé",
+            state.status
+        ),
+        Some(state) => format!("paquet adzero {} ({})", state.version, state.status),
+    }
+}
+
+/// dpkg sans aucune question : sous adzero-upgrade.service, l'entrée
+/// standard est vide, et une question (fichier de configuration modifié par
+/// l'administrateur et changé par la nouvelle version) arrêterait dpkg au
+/// milieu de l'installation. La configuration de l'administrateur est
+/// gardée ; celle de la nouvelle version est posée à côté
+/// (`/etc/adzero/adzero.env.dpkg-dist`).
+fn dpkg_command() -> std::process::Command {
+    let mut command = std::process::Command::new("dpkg");
+    command
+        .args(["--force-confdef", "--force-confold"])
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .stdin(std::process::Stdio::null());
+    command
+}
+
+/// Le paquet adzero selon dpkg.
+#[derive(Debug, Clone, PartialEq)]
+struct PackageState {
+    version: String,
+    /// `install ok installed`, `install ok unpacked`, `deinstall ok config-files`…
+    status: String,
+}
+
+impl PackageState {
+    /// Voulu installé (ni retiré, ni en cours de retrait).
+    fn wanted(&self) -> bool {
+        self.status.starts_with("install ")
+    }
+
+    /// Décompressé, mais sa configuration n'a pas été faite jusqu'au bout.
+    fn needs_configure(&self) -> bool {
+        self.wanted() && (self.status.ends_with(" unpacked") || self.status.ends_with(" half-configured"))
+    }
+}
+
+/// L'état du paquet adzero ; `None` hors d'une installation par paquet.
+fn package_state() -> Option<PackageState> {
+    let out = std::process::Command::new("dpkg-query")
+        .args(["--show", "--showformat=${Version}\t${Status}", "adzero"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_package_state(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn parse_package_state(text: &str) -> Option<PackageState> {
+    let (version, status) = text.trim().split_once('\t')?;
+    Some(PackageState {
+        version: version.trim().to_owned(),
+        status: status.trim().to_owned(),
+    })
+}
+
+/// Le paquet était voulu installé au début de la mise à jour, et ne l'est
+/// plus : il a été retiré entre-temps.
+fn removed_meanwhile(before: Option<&PackageState>, now: Option<&PackageState>) -> bool {
+    before.is_some_and(PackageState::wanted) && !now.is_some_and(PackageState::wanted)
+}
+
+/// Termine la configuration d'un paquet décompressé mais non configuré
+/// (installation interrompue).
+fn finish_configuration() -> CliResult {
+    let Some(state) = package_state().filter(PackageState::needs_configure) else {
+        return Ok(());
+    };
+    println!(
+        "Paquet {} décompressé mais pas configuré ({}) : configuration.",
+        state.version, state.status
+    );
+    let status = dpkg_command().args(["--configure", "adzero"]).status()?;
+    if !status.success() {
+        return Err(format!("dpkg --configure adzero : {status} ; nouvel essai au prochain passage").into());
+    }
+    println!("Paquet {} configuré.", state.version);
+    Ok(())
+}
+
+/// Les variables d'un fichier `CLÉ=valeur` (celui du service systemd), lues
+/// comme systemd (`EnvironmentFile=`) : lignes `#` et `;` ignorées, une paire
+/// de guillemets simples ou doubles autour de la valeur retirée.
 fn read_env_file(path: &Path) -> std::collections::HashMap<String, String> {
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
+    parse_env_file(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+fn parse_env_file(text: &str) -> std::collections::HashMap<String, String> {
+    text.lines()
         .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
+        .filter(|l| !l.starts_with('#') && !l.starts_with(';'))
         .filter_map(|l| l.split_once('='))
-        .map(|(k, v)| (k.trim().to_owned(), v.trim().trim_matches('"').to_owned()))
+        .map(|(k, v)| (k.trim().to_owned(), unquote(v.trim()).to_owned()))
         .collect()
 }
 
+/// `'valeur'` ou `"valeur"` → `valeur`.
+fn unquote(value: &str) -> &str {
+    for quote in ['"', '\''] {
+        if let Some(inner) = value.strip_prefix(quote).and_then(|v| v.strip_suffix(quote)) {
+            return inner;
+        }
+    }
+    value
+}
+
+/// Un réglage du fichier de configuration (vide : absent, comme une
+/// variable d'environnement vide).
+fn file_setting(file: &std::collections::HashMap<String, String>, name: &str) -> Option<String> {
+    file.get(name).filter(|v| !v.trim().is_empty()).cloned()
+}
+
+/// Un réglage du service : variable d'environnement, sinon fichier de
+/// configuration.
+fn setting(file: &std::collections::HashMap<String, String>, name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| file_setting(file, name))
+}
+
+/// Les réglages oui/non du service illisibles : il refuse de démarrer.
+fn switches_check(file: &std::collections::HashMap<String, String>) -> Option<adzero_network::doctor::Check> {
+    use adzero_network::doctor::{Check, Level};
+    let bad: Vec<String> = ["ADZERO_CATALOG", "ADZERO_DISCOVERY"]
+        .iter()
+        .filter_map(|name| {
+            let value = setting(file, name)?;
+            parse_switch(&value).is_err().then(|| format!("{name}={value}"))
+        })
+        .collect();
+    (!bad.is_empty()).then(|| Check {
+        id: "config",
+        level: Level::Error,
+        summary: format!(
+            "Réglage illisible : {} ; le service ne démarre pas.",
+            bad.join(", ")
+        ),
+        remedy: Some(
+            "Indiquer 1 (oui) ou 0 (non) dans /etc/adzero/adzero.env, puis : sudo systemctl restart adzero"
+                .to_owned(),
+        ),
+    })
+}
+
 /// La mise à jour automatique du logiciel : clé publique, réglage, minuteur.
-fn upgrade_check(env: &std::collections::HashMap<String, String>) -> adzero_network::doctor::Check {
+fn upgrade_check(
+    env: &std::collections::HashMap<String, String>,
+    config: &Path,
+) -> adzero_network::doctor::Check {
     use adzero_network::doctor::{Check, Level};
     let problem = |summary: &str, remedy: &str| Check {
         id: "upgrade",
@@ -1600,19 +1932,9 @@ fn upgrade_check(env: &std::collections::HashMap<String, String>) -> adzero_netw
         summary: summary.to_owned(),
         remedy: Some(remedy.to_owned()),
     };
-    let off = std::env::var("ADZERO_AUTO_UPGRADE")
-        .ok()
-        .or_else(|| env.get("ADZERO_AUTO_UPGRADE").cloned())
-        .is_some_and(|v| {
-            matches!(
-                v.to_ascii_lowercase().as_str(),
-                "0" | "false" | "no" | "non" | "off"
-            )
-        });
-    let key = std::env::var("ADZERO_UPGRADE_KEY")
-        .ok()
-        .or_else(|| env.get("ADZERO_UPGRADE_KEY").cloned())
-        .unwrap_or_else(|| "/usr/share/adzero/adzero.pub".to_owned());
+    // Lus comme `adzero upgrade` les lit (même fonction, même ordre).
+    let auto = auto_upgrade(None, env, config);
+    let key = setting(env, "ADZERO_UPGRADE_KEY").unwrap_or_else(|| DEFAULT_UPGRADE_KEY.to_owned());
     let has_key = key.starts_with("RW") || Path::new(&key).is_file();
     let timer = Path::new("/run/systemd/system").is_dir().then(|| {
         std::process::Command::new("systemctl")
@@ -1620,10 +1942,16 @@ fn upgrade_check(env: &std::collections::HashMap<String, String>) -> adzero_netw
             .status()
             .is_ok_and(|s| s.success())
     });
-    if off {
+    if let Err(e) = &auto {
         problem(
-            "La mise à jour automatique du logiciel est coupée (ADZERO_AUTO_UPGRADE=0).",
-            "La rétablir : retirer ADZERO_AUTO_UPGRADE=0 de /etc/adzero/adzero.env.",
+            &format!("Réglage illisible ({e}) : la mise à jour automatique échoue chaque jour."),
+            "Indiquer ADZERO_AUTO_UPGRADE=1 (oui) ou 0 (non) dans /etc/adzero/adzero.env.",
+        )
+    } else if let Ok((false, origin)) = &auto {
+        problem(
+            &format!("La mise à jour automatique du logiciel est coupée ({origin})."),
+            "La rétablir : retirer ADZERO_AUTO_UPGRADE=0 de /etc/adzero/adzero.env ; \
+             installer une version à la main : sudo adzero upgrade --auto 1",
         )
     } else if !has_key {
         problem(
@@ -1645,6 +1973,53 @@ fn upgrade_check(env: &std::collections::HashMap<String, String>) -> adzero_netw
     }
 }
 
+/// Corrige le contrôle « lists » de la base avec les listes locales du
+/// fichier de configuration (ADZERO_ADS, ADZERO_TRACKERS) : la base ne
+/// connaît que leur nombre au dernier démarrage, pas leurs fichiers. Un
+/// fichier absent empêche le service de démarrer (`Maintenance::new`),
+/// quelles que soient les autres listes.
+fn local_lists_check(lists: &mut adzero_network::doctor::Check, local: &[String]) {
+    use adzero_network::doctor::{Check, Level};
+    let missing: Vec<&str> = local
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !Path::new(p).is_file())
+        .collect();
+    let remedy = "Corriger ADZERO_ADS / ADZERO_TRACKERS dans /etc/adzero/adzero.env, puis : \
+                  sudo systemctl restart adzero";
+    if lists.summary.starts_with("Aucune liste") {
+        // Aucune liste téléchargée : les listes locales sont tout le filtre.
+        *lists = if missing.is_empty() {
+            Check {
+                id: "lists",
+                level: Level::Ok,
+                summary: format!("Listes locales : {}.", local.join(", ")),
+                remedy: None,
+            }
+        } else {
+            Check {
+                id: "lists",
+                level: Level::Error,
+                summary: format!("Listes locales introuvables : {}.", missing.join(", ")),
+                remedy: Some(remedy.to_owned()),
+            }
+        };
+    } else if !missing.is_empty() {
+        // Listes téléchargées aussi (à jour ou jamais téléchargées, comme
+        // le catalogue avant le premier accès à Internet).
+        *lists = Check {
+            id: "lists",
+            level: Level::Error,
+            summary: format!(
+                "Listes locales introuvables : {} ; le service refuse de démarrer tant qu'elles manquent. {}",
+                missing.join(", "),
+                lists.summary
+            ),
+            remedy: Some(remedy.to_owned()),
+        };
+    }
+}
+
 fn doctor(store: &Store, args: DoctorArgs, now: i64) -> CliResult {
     use adzero_network::doctor::{Level, dns_checks, store_checks};
 
@@ -1660,7 +2035,7 @@ fn doctor(store: &Store, args: DoctorArgs, now: i64) -> CliResult {
     // Listes locales du service (ADZERO_ADS, ADZERO_TRACKERS) : elles comptent aussi.
     let local: Vec<String> = ["ADZERO_ADS", "ADZERO_TRACKERS"]
         .iter()
-        .filter_map(|k| std::env::var(k).ok().or_else(|| env.get(*k).cloned()))
+        .filter_map(|k| setting(&env, k))
         .flat_map(|v| {
             v.split(',')
                 .map(str::trim)
@@ -1669,33 +2044,14 @@ fn doctor(store: &Store, args: DoctorArgs, now: i64) -> CliResult {
                 .collect::<Vec<_>>()
         })
         .collect();
-    if let Some(lists) = checks
-        .iter_mut()
-        .find(|c| c.id == "lists" && c.summary.starts_with("Aucune liste"))
+    if let Some(lists) = checks.iter_mut().find(|c| c.id == "lists")
         && !local.is_empty()
     {
-        let missing: Vec<&String> = local.iter().filter(|p| !Path::new(p).is_file()).collect();
-        *lists = if missing.is_empty() {
-            adzero_network::doctor::Check {
-                id: "lists",
-                level: Level::Ok,
-                summary: format!("Listes locales : {}.", local.join(", ")),
-                remedy: None,
-            }
-        } else {
-            adzero_network::doctor::Check {
-                id: "lists",
-                level: Level::Error,
-                summary: format!(
-                    "Listes locales introuvables : {}.",
-                    missing.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ")
-                ),
-                remedy: Some("Corriger ADZERO_ADS / ADZERO_TRACKERS dans /etc/adzero/adzero.env".to_owned()),
-            }
-        };
+        local_lists_check(lists, &local);
     }
     checks.extend(dns_checks(upstream, listen, Duration::from_secs(2)));
-    checks.push(upgrade_check(&env));
+    checks.extend(switches_check(&env));
+    checks.push(upgrade_check(&env, &args.config));
     checks.sort_by_key(|c| std::cmp::Reverse(c.level));
     let errors = checks.iter().filter(|c| c.level == Level::Error).count();
     let warnings = checks.iter().filter(|c| c.level == Level::Warning).count();
@@ -1737,4 +2093,229 @@ fn doctor(store: &Store, args: DoctorArgs, now: i64) -> CliResult {
         return Err(format!("{errors} problème(s) à corriger").into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn reglages_oui_non() {
+        for yes in ["1", "oui", "OUI", "Oui", "true", "yes", "on", "y", "t", " 1 "] {
+            assert_eq!(parse_switch(yes), Ok(true), "{yes}");
+        }
+        for no in ["0", "non", "NON", "false", "no", "off", "n", "f"] {
+            assert_eq!(parse_switch(no), Ok(false), "{no}");
+        }
+        assert!(parse_switch("peut-être").is_err());
+        assert!(parse_switch("").is_err());
+
+        // Les options qui affichent <OUI/NON> acceptent oui et non.
+        let cli = Cli::try_parse_from(["adzero", "serve", "--discovery", "non", "--catalog", "oui"]).unwrap();
+        let Command::Serve(serve) = cli.command else {
+            panic!("serve attendu");
+        };
+        assert!(!serve.discovery && serve.catalog);
+        let cli = Cli::try_parse_from(["adzero", "upgrade", "--auto", "non"]).unwrap();
+        let Command::Upgrade(upgrade) = cli.command else {
+            panic!("upgrade attendu");
+        };
+        assert_eq!(upgrade.auto, Some(false));
+    }
+
+    #[test]
+    fn reglage_vide_vaut_absent() {
+        // `ADZERO_DISCOVERY=` dans adzero.env : systemd transmet une valeur
+        // vide ; le service démarre avec la valeur par défaut.
+        assert_eq!(parse_optional_switch(""), Ok(None));
+        assert_eq!(parse_optional_switch("  "), Ok(None));
+        assert_eq!(parse_optional_switch("non"), Ok(Some(false)));
+        assert!(parse_optional_switch("peut-être").is_err());
+        assert_eq!(parse_switch_on_by_default(""), Ok(true));
+        assert_eq!(parse_switch_on_by_default("0"), Ok(false));
+        let cli = Cli::try_parse_from(["adzero", "serve", "--discovery", "", "--catalog", " "]).unwrap();
+        let Command::Serve(serve) = cli.command else {
+            panic!("serve attendu");
+        };
+        assert!(serve.discovery && serve.catalog);
+
+        // Mise à jour : vide dans le fichier, comme absent : oui.
+        let config = Path::new("/etc/adzero/adzero.env");
+        let file = parse_env_file("ADZERO_AUTO_UPGRADE=\n");
+        assert!(file_setting(&file, "ADZERO_AUTO_UPGRADE").is_none());
+        let file = parse_env_file("ADZERO_AUTO_UPGRADE=0\n");
+        let (auto, origin) = auto_upgrade(Some(true), &file, config).unwrap();
+        assert!(auto && origin.contains("--auto"), "{origin}");
+    }
+
+    #[test]
+    fn echec_de_mise_a_jour_decrit_l_etat_reel() {
+        let state = |text: &str| parse_package_state(text).unwrap();
+        let old = state("0.13.0\tinstall ok installed");
+        // Rien n'a changé.
+        let text = describe_failure(Some(&old), Some(&old), "0.13.0", Some("0.14.0"));
+        assert_eq!(text, "la version 0.13.0 reste");
+        assert_eq!(
+            describe_failure(None, None, "0.13.0", None),
+            "la version 0.13.0 reste"
+        );
+        // Retiré ou purgé pendant le téléchargement : pas « la version reste ».
+        for now in [Some(state("0.13.0\tdeinstall ok config-files")), None] {
+            let text = describe_failure(Some(&old), now.as_ref(), "0.13.0", Some("0.14.0"));
+            assert!(text.contains("n'est plus installé"), "{text}");
+            assert!(!text.contains("reste"), "{text}");
+        }
+        // Décompressé, pas configuré.
+        let unpacked = state("0.14.0\tinstall ok unpacked");
+        let text = describe_failure(Some(&old), Some(&unpacked), "0.13.0", Some("0.14.0"));
+        assert!(
+            text.contains("pas configuré") && text.contains("dpkg --configure"),
+            "{text}"
+        );
+        // dpkg échoue après la configuration : la nouvelle version est là.
+        let new = state("0.14.0\tinstall ok installed");
+        let text = describe_failure(Some(&old), Some(&new), "0.13.0", Some("0.14.0"));
+        assert!(
+            text.contains("0.14.0 est pourtant installée et configurée"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("pas configuré") && !text.contains("reste"),
+            "{text}"
+        );
+        // Mis en attente (hold) : toujours installé.
+        let held = state("0.13.0\thold ok installed");
+        let text = describe_failure(Some(&held), Some(&held), "0.13.0", Some("0.14.0"));
+        assert_eq!(text, "la version 0.13.0 reste");
+    }
+
+    #[test]
+    fn listes_locales_absentes_signalees() {
+        use adzero_network::doctor::{Check, Level};
+        let dir = std::env::temp_dir().join(format!("adzero-cli-local-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let present = dir.join("pubs.txt");
+        std::fs::write(&present, "ads.example.com\n").unwrap();
+        let present = present.to_string_lossy().into_owned();
+        let missing = dir.join("absente.txt").to_string_lossy().into_owned();
+        // Listes locales et catalogue jamais téléchargé.
+        let never = || Check {
+            id: "lists",
+            level: Level::Warning,
+            summary: "1 liste locale (fichiers) en service ; 3 listes actives pas encore téléchargées : \
+                      seules les listes locales filtrent."
+                .to_owned(),
+            remedy: Some("Télécharger maintenant : adzero lists update".to_owned()),
+        };
+        let mut check = never();
+        local_lists_check(&mut check, std::slice::from_ref(&present));
+        assert_eq!(check.level, Level::Warning, "{}", check.summary);
+        let mut check = never();
+        local_lists_check(&mut check, &[present.clone(), missing.clone()]);
+        assert_eq!(check.level, Level::Error);
+        assert!(check.summary.contains(&missing) && !check.summary.contains(&present));
+        // Aucune liste en base : les listes locales sont tout le filtre.
+        let none = || Check {
+            id: "lists",
+            level: Level::Error,
+            summary: "Aucune liste de filtrage active : rien n'est bloqué.".to_owned(),
+            remedy: None,
+        };
+        let mut check = none();
+        local_lists_check(&mut check, std::slice::from_ref(&present));
+        assert_eq!(check.level, Level::Ok);
+        let mut check = none();
+        local_lists_check(&mut check, std::slice::from_ref(&missing));
+        assert_eq!(check.level, Level::Error);
+        assert!(check.summary.contains(&missing));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fichier_de_configuration_lu_comme_systemd() {
+        let env = parse_env_file(
+            "# commentaire\n; autre commentaire\nADZERO_UPSTREAM='192.168.1.1'\n\
+             ADZERO_LISTEN=\"127.0.0.1:5300\"\nADZERO_ADS=/etc/adzero/a.txt\n;ADZERO_API=127.0.0.1:8053\n\
+             ADZERO_CONTROL='\n",
+        );
+        assert_eq!(env["ADZERO_UPSTREAM"], "192.168.1.1");
+        assert_eq!(env["ADZERO_LISTEN"], "127.0.0.1:5300");
+        assert_eq!(env["ADZERO_ADS"], "/etc/adzero/a.txt");
+        assert!(!env.contains_key(";ADZERO_API") && !env.contains_key("ADZERO_API"));
+        // Un guillemet seul n'est pas une paire : gardé tel quel.
+        assert_eq!(env["ADZERO_CONTROL"], "'");
+        assert!(parse_dns_server(&env["ADZERO_UPSTREAM"]).is_ok());
+    }
+
+    #[test]
+    fn nouvel_essai_des_listes_apres_un_echec() {
+        let day = Duration::from_secs(24 * 3600);
+        assert_eq!(update_delay(day, 0), day);
+        assert_eq!(update_delay(day, 1), Duration::from_secs(5 * 60));
+        assert_eq!(update_delay(day, 2), Duration::from_secs(10 * 60));
+        assert_eq!(update_delay(day, 3), Duration::from_secs(20 * 60));
+        // Jamais plus que l'intervalle choisi, même après des jours d'échecs.
+        assert_eq!(update_delay(day, 10), day);
+        assert_eq!(update_delay(day, u32::MAX), day);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(update_delay(hour, 5), hour);
+    }
+
+    #[test]
+    fn noms_des_cles() {
+        let name = Path::new("cles/publication-2026.12");
+        assert_eq!(
+            with_suffix(name, ".key"),
+            Path::new("cles/publication-2026.12.key")
+        );
+        assert_eq!(
+            with_suffix(name, ".pub"),
+            Path::new("cles/publication-2026.12.pub")
+        );
+        assert_eq!(signature_path(Path::new("a.deb")), Path::new("a.deb.minisig"));
+    }
+
+    #[test]
+    fn dpkg_sans_question() {
+        let command = dpkg_command();
+        let args: Vec<_> = command.get_args().collect();
+        assert!(
+            args.contains(&std::ffi::OsStr::new("--force-confdef")),
+            "{args:?}"
+        );
+        assert!(
+            args.contains(&std::ffi::OsStr::new("--force-confold")),
+            "{args:?}"
+        );
+        assert!(
+            command
+                .get_envs()
+                .any(|(k, v)| k == "DEBIAN_FRONTEND" && v == Some(std::ffi::OsStr::new("noninteractive")))
+        );
+    }
+
+    #[test]
+    fn etat_du_paquet() {
+        let installed = parse_package_state("0.13.0\tinstall ok installed\n").unwrap();
+        assert_eq!(installed.version, "0.13.0");
+        assert!(installed.wanted() && !installed.needs_configure());
+        let unpacked = parse_package_state("0.14.0\tinstall ok unpacked").unwrap();
+        assert!(unpacked.needs_configure());
+        assert!(
+            parse_package_state("0.14.0\tinstall ok half-configured")
+                .unwrap()
+                .needs_configure()
+        );
+        let removed = parse_package_state("0.13.0\tdeinstall ok config-files").unwrap();
+        assert!(!removed.wanted() && !removed.needs_configure());
+        assert!(parse_package_state("").is_none());
+
+        // Retiré ou purgé pendant le téléchargement : rien n'est réinstallé.
+        assert!(removed_meanwhile(Some(&installed), Some(&removed)));
+        assert!(removed_meanwhile(Some(&installed), None));
+        assert!(!removed_meanwhile(Some(&installed), Some(&installed)));
+        // Installé depuis les sources (pas de paquet) : rien ne change.
+        assert!(!removed_meanwhile(None, None));
+    }
 }

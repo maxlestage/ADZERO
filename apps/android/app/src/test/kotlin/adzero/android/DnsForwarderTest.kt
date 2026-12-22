@@ -9,6 +9,7 @@ import kotlin.concurrent.thread
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DnsForwarderTest {
@@ -59,6 +60,29 @@ class DnsForwarderTest {
                     String(it)
                 }
                 assertEquals("ok", result)
+            }
+        }
+    }
+
+    @Test
+    fun retientLeResolveurQuiRepond() {
+        // Un premier résolveur muet ne doit coûter son délai qu'une fois, pas à
+        // chaque requête : sinon tout le DNS de l'appareil ralentit.
+        resolver { emptyList() }.use { silent ->
+            resolver { listOf("ok".toByteArray()) }.use { server ->
+                val timeoutMs = 400
+                val forwarder = DnsForwarder(prepare = {}, timeoutMs = timeoutMs)
+                val servers = listOf(silent.address(), server.address())
+                assertEquals("ok", forwarder.exchange("q".toByteArray(), servers) { String(it) })
+                repeat(3) {
+                    val start = System.nanoTime()
+                    assertEquals("ok", forwarder.exchange("q".toByteArray(), servers) { String(it) })
+                    val elapsedMs = (System.nanoTime() - start) / 1_000_000
+                    assertTrue("$elapsedMs ms", elapsedMs < timeoutMs)
+                }
+                // Le résolveur retenu n'est plus sur le réseau : ordre du réseau.
+                assertEquals("ok", forwarder.exchange("q".toByteArray(), listOf(server.address())) { String(it) })
+                assertNull(forwarder.exchange("q".toByteArray(), listOf(silent.address())) { String(it) })
             }
         }
     }

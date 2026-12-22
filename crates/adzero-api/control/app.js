@@ -77,6 +77,9 @@ function toast(message) {
 
 /** Délai maximal d'une requête à la passerelle. */
 const API_TIMEOUT_MS = 10000;
+/** Délai d'une mise à jour de liste : la passerelle la télécharge (liste et
+ * signature, jusqu'à 2 minutes chacune) avant de répondre. */
+const LIST_UPDATE_TIMEOUT_MS = 5 * 60 * 1000;
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -85,7 +88,7 @@ class ApiError extends Error {
   }
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, timeout = API_TIMEOUT_MS) {
   const headers = { Accept: "application/json" };
   const token = localStorage.getItem(TOKEN_KEY);
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -93,7 +96,7 @@ async function api(method, path, body) {
   // Hors de la maison, l'adresse privée de la passerelle peut ne jamais
   // répondre : sans délai maximal, la requête resterait pendante.
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), API_TIMEOUT_MS);
+  const timer = setTimeout(() => abort.abort(), timeout);
   let response;
   try {
     response = await fetch(`/api/v1${path}`, {
@@ -371,26 +374,44 @@ function deviceItem(d) {
       act(input, async () => {
         try {
           await api("PATCH", `/devices/${encodeURIComponent(d.id)}`, { excluded: !input.checked });
-          toast(input.checked ? `${d.name} est filtré.` : `${d.name} n'est plus filtré.`);
         } catch (error) {
           input.checked = !input.checked;
           throw error;
         }
+        toast(input.checked ? `${d.name} est filtré.` : `${d.name} n'est plus filtré.`);
+        // La ligne (« non filtré ») suit l'interrupteur.
+        await refresh();
       });
     }),
-    h("button", {
-      type: "button",
-      class: "link danger",
-      "aria-label": `Supprimer ${d.name}`,
-      onclick: (event) => {
-        if (!confirm(`Supprimer ${d.name} ?`)) return;
-        act(event.currentTarget, async () => {
-          await api("DELETE", `/devices/${encodeURIComponent(d.id)}`);
-          toast(`${d.name} supprimé.`);
-          await refresh();
-        });
-      },
-    }, "Supprimer"));
+    h("div", { class: "actions" },
+      h("button", {
+        type: "button",
+        class: "link",
+        "aria-label": `Renommer ${d.name}`,
+        onclick: (event) => {
+          const answer = prompt(`Nouveau nom de ${d.name} :`, d.name);
+          const name = answer === null ? "" : answer.trim();
+          if (!name || name === d.name) return;
+          act(event.currentTarget, async () => {
+            const device = await api("PATCH", `/devices/${encodeURIComponent(d.id)}`, { name });
+            toast(`${d.name} s'appelle maintenant ${device.name}.`);
+            await refresh();
+          });
+        },
+      }, "Renommer"),
+      h("button", {
+        type: "button",
+        class: "link danger",
+        "aria-label": `Supprimer ${d.name}`,
+        onclick: (event) => {
+          if (!confirm(`Supprimer ${d.name} ?`)) return;
+          act(event.currentTarget, async () => {
+            await api("DELETE", `/devices/${encodeURIComponent(d.id)}`);
+            toast(`${d.name} supprimé.`);
+            await refresh();
+          });
+        },
+      }, "Supprimer")));
 }
 
 function clientItem(c) {
@@ -441,7 +462,7 @@ function seenItem(c) {
       "aria-label": `Déclarer ${name}`,
       onclick: (event) => act(event.currentTarget, async () => {
         const device = await api("POST", "/devices", { name: c.suggested_name, kind: c.suggested_kind, address: c.address });
-        toast(`${device.name} déclaré (${device.kind_label}) : renommez-le ou excluez-le ici.`);
+        toast(`${device.name} déclaré (${device.kind_label}) : tu peux le renommer ou l'exclure du filtrage dans « Appareils du réseau ».`);
         await refresh();
       }),
     }, "Déclarer"));
@@ -517,18 +538,23 @@ function platformItem(p) {
 }
 
 function listItem(l) {
-  const badge = l.last_error
-    ? h("span", { class: "badge no" }, "erreur")
-    : l.enabled ? h("span", { class: "badge" }, "active") : h("span", { class: "badge warn" }, "désactivée");
+  const badge = l.rolled_back
+    ? h("span", { class: "badge warn" }, "retour arrière")
+    : l.last_error
+      ? h("span", { class: "badge no" }, "erreur")
+      : l.enabled ? h("span", { class: "badge" }, "active") : h("span", { class: "badge warn" }, "désactivée");
   const sub = [
     `${number.format(l.rules)} règles`,
     l.category === "ads" ? "publicités" : "traqueurs",
     `mise à jour ${ago(l.last_updated)}`,
     l.signing_key_id ? `signée (clé ${l.signing_key_id})` : null,
-    l.last_error ? `dernière erreur : ${l.last_error}` : null,
+    l.rolled_back
+      ? "retour arrière en vigueur : la version annulée n'est pas réinstallée (voulu)"
+      : l.last_error ? `dernière erreur : ${l.last_error}` : null,
   ].filter(Boolean).join(" · ");
   const update = (event) => act(event.currentTarget, async () => {
-    const result = await api("POST", `/lists/${encodeURIComponent(l.name)}/update`);
+    toast(`${l.name} : téléchargement en cours…`);
+    const result = await api("POST", `/lists/${encodeURIComponent(l.name)}/update`, undefined, LIST_UPDATE_TIMEOUT_MS);
     const messages = {
       installed: `${l.name} : ${number.format(result.rules)} règles installées.`,
       unchanged: `${l.name} est déjà à jour.`,

@@ -2,7 +2,7 @@
   "id": "./",
   "name": "ADZERO — moins de publicités, sans tricher",
   "short_name": "ADZERO",
-  "description": "Bloque les publicités et traqueurs identifiables sur iPhone, iPad, Android et Smart TV. Local, sans compte, aucune donnée de visionnage.",
+  "description": "Bloque les publicités et traqueurs identifiables sur votre réseau grâce à une passerelle locale ; applications iPhone, iPad et Android en test. Local, sans compte, aucune donnée de visionnage.",
   "lang": "fr",
   "dir": "ltr",
   "start_url": "./?source=pwa",

@@ -24,13 +24,24 @@
 //! version est alors accompagnée de `<adresse>.minisig` ([`signature_url`]) :
 //! sans signature valide, ou signée plus tôt que la version en service
 //! (rejeu d'une vieille liste), elle est refusée et la version en service
-//! reste.
+//! reste. Le refus est noté dans le journal de sécurité, y compris quand la
+//! signature est introuvable (une signature retirée d'un miroir n'est pas
+//! qu'une panne de téléchargement).
 //!
 //! ## Retour arrière
 //!
 //! L'installation est atomique (écriture complète, puis renommage) et la
 //! version précédente est gardée à côté ; [`rollback`] la remet en service.
 //! La passerelle relit les fichiers modifiés d'elle-même.
+//!
+//! Le retour arrière dure : tant que la source sert la version annulée par le
+//! dernier retour arrière, les mises à jour suivantes ne la réinstallent pas.
+//! Le refus se voit ([`Rejection::RolledBack`], noté comme dernière erreur de
+//! la liste) et son étiquette (ETag) est gardée : la vérification suivante
+//! est une requête conditionnelle, sans retéléchargement complet. Une autre
+//! version de la source est installée normalement ; dès lors, la version
+//! annulée redevient une version comme une autre. Un second retour arrière
+//! la remet en service.
 
 mod catalog;
 mod fetch;
@@ -88,6 +99,12 @@ pub enum Rejection {
         /// Règles de la version téléchargée.
         after: u64,
     },
+    /// La source sert encore la version annulée par le dernier retour arrière.
+    #[error(
+        "la source sert encore la version annulée par le retour arrière : elle n'est pas \
+         réinstallée avant une autre version (un second retour arrière la remet en service)"
+    )]
+    RolledBack,
 }
 
 /// Une version en service compte au moins autant de règles pour que la
@@ -242,9 +259,29 @@ pub fn update(
         return fail(store, e);
     }
     let installed = dir.has_current(&source.name);
-    // L'étiquette n'a de sens que si la version qu'elle désigne est sur disque.
-    let etag = source.etag.as_deref().filter(|_| installed);
+    // La version annulée par le dernier retour arrière, si rien n'a été
+    // installé depuis (sans version en service, rien n'est écarté).
+    let annulled = if installed {
+        annulled_version(store, &source.name)?
+    } else {
+        None
+    };
+    let annulled_etag = match &annulled {
+        Some(annulled) => annulled_etag(store, &source.name, annulled)?,
+        None => None,
+    };
+    // L'étiquette n'a de sens que si la version qu'elle désigne est sur
+    // disque ; après un retour arrière, celle de la version annulée dit si la
+    // source la sert encore.
+    let (etag, asks_annulled) = match (source.etag.as_deref().filter(|_| installed), &annulled_etag) {
+        (Some(etag), _) => (Some(etag), false),
+        (None, Some(etag)) => (Some(etag.as_str()), true),
+        (None, None) => (None, false),
+    };
     let (bytes, etag) = match fetcher.fetch(&source.url, etag) {
+        Ok(Fetched::NotModified) if asks_annulled => {
+            return keep_rollback(store, source, annulled.as_deref(), annulled_etag.as_deref(), now);
+        }
         Ok(Fetched::NotModified) => {
             store.record_list_check(&source.name, None, now)?;
             return Ok(UpdateOutcome::Unchanged);
@@ -264,6 +301,10 @@ pub fn update(
         store.record_list_check(&source.name, None, now)?;
         return Ok(UpdateOutcome::Unchanged);
     }
+    // Une version annulée par un retour arrière ne revient pas d'elle-même.
+    if annulled.as_deref() == Some(sha256.as_str()) {
+        return keep_rollback(store, source, annulled.as_deref(), etag.as_deref(), now);
+    }
     let reject = |store: &mut Store, rejection: Rejection| -> Result<UpdateOutcome, StoreError> {
         let message = format!("version refusée : {rejection}");
         store.record_list_check(&source.name, Some(&message), now)?;
@@ -276,7 +317,13 @@ pub fn update(
         Some(key) => match check_signature(fetcher, source, key, &bytes) {
             Ok(signed_at) => Some(signed_at),
             Err(Ok(rejection)) => return reject(store, rejection),
-            Err(Err(message)) => return fail(store, message),
+            Err(Err(message)) => {
+                // Pas installée faute de signature vérifiable : c'est aussi
+                // un refus, noté comme tel (un miroir peut retirer la
+                // signature d'une liste modifiée).
+                store.log_security_event("list-rejected", &format!("{} : {message}", source.name), now)?;
+                return fail(store, message);
+            }
         },
     };
     let previous_rules = if installed { source.rules } else { 0 };
@@ -289,6 +336,8 @@ pub fn update(
     }
     let rules = parsed.rules.len() as u64;
     store.record_signed_list_update(&source.name, &sha256, etag.as_deref(), rules, signed_at, now)?;
+    // Une autre version est en service : le retour arrière est clos.
+    store.remove_setting(&annulled_etag_setting(&source.name))?;
     Ok(UpdateOutcome::Installed {
         rules,
         previous_rules,
@@ -299,7 +348,9 @@ pub fn update(
 /// Remet en service la version précédente de `source`. Renvoie ses règles et
 /// son empreinte, ou `None` s'il n'y a pas de version précédente.
 ///
-/// Un second retour arrière revient à la version annulée.
+/// La version annulée n'est pas réinstallée par les mises à jour suivantes
+/// tant que la source la sert encore et que rien d'autre n'a été installé ;
+/// un second retour arrière y revient.
 pub fn rollback(
     store: &mut Store,
     dir: &ListDir,
@@ -313,12 +364,82 @@ pub fn rollback(
     let rules = parse_list(&String::from_utf8_lossy(&bytes)).rules.len() as u64;
     let sha256 = sha256_hex(&bytes);
     store.record_list_rollback(&source.name, &sha256, rules, now)?;
+    store.remove_setting(&annulled_etag_setting(&source.name))?;
     store.log_security_event(
         "list-rollback",
         &format!("{} : retour à {}", source.name, &sha256[..12]),
         now,
     )?;
     Ok(Some((rules, sha256)))
+}
+
+/// L'empreinte de la version de `name` annulée par le dernier retour arrière,
+/// si rien n'a été installé depuis.
+///
+/// Un retour arrière marque la dernière version de l'historique comme
+/// annulée, puis y ajoute la version remise en service : l'historique se
+/// termine alors par (annulée, remise). Toute installation suivante s'ajoute
+/// après et clôt le retour arrière.
+/// L'étiquette (ETag) que [`update`] enverra pour `source` : celle de la
+/// version en service si elle est sur disque, sinon, après un retour arrière,
+/// celle de la version annulée (pour savoir si la source la sert encore).
+/// Un téléchargeur qui prépare la requête à part (l'API, hors de son verrou)
+/// doit envoyer exactement celle-ci.
+pub fn request_etag(store: &Store, dir: &ListDir, source: &ListSource) -> Result<Option<String>, StoreError> {
+    if !dir.has_current(&source.name) {
+        return Ok(None);
+    }
+    if let Some(etag) = &source.etag {
+        return Ok(Some(etag.clone()));
+    }
+    match annulled_version(store, &source.name)? {
+        Some(annulled) => annulled_etag(store, &source.name, &annulled),
+        None => Ok(None),
+    }
+}
+
+fn annulled_version(store: &Store, name: &str) -> Result<Option<String>, StoreError> {
+    let versions = store.list_versions(name, 2)?;
+    Ok(match versions.as_slice() {
+        [(_, _, false), (_, annulled, true)] => Some(annulled.clone()),
+        _ => None,
+    })
+}
+
+/// Le réglage qui garde l'étiquette (ETag) de la version annulée de `name`,
+/// telle que la source l'a servie : `<empreinte> <étiquette>`.
+fn annulled_etag_setting(name: &str) -> String {
+    format!("lists.annulled_etag.{name}")
+}
+
+/// L'étiquette gardée pour la version annulée `annulled` de `name`.
+fn annulled_etag(store: &Store, name: &str, annulled: &str) -> Result<Option<String>, StoreError> {
+    Ok(store.setting(&annulled_etag_setting(name))?.and_then(|value| {
+        let (version, etag) = value.split_once(' ')?;
+        (version == annulled && !etag.is_empty()).then(|| etag.to_owned())
+    }))
+}
+
+/// La source sert encore la version annulée `annulled` : la version en
+/// service reste, le refus est noté comme dernière erreur de la liste (sans
+/// événement de sécurité : c'est le choix de l'utilisateur), et l'étiquette
+/// `etag` qu'elle porte est gardée pour la requête conditionnelle suivante.
+fn keep_rollback(
+    store: &mut Store,
+    source: &ListSource,
+    annulled: Option<&str>,
+    etag: Option<&str>,
+    now: UnixSeconds,
+) -> Result<UpdateOutcome, StoreError> {
+    let setting = annulled_etag_setting(&source.name);
+    match (annulled, etag) {
+        (Some(annulled), Some(etag)) => store.set_setting(&setting, &format!("{annulled} {etag}"))?,
+        _ => store.remove_setting(&setting)?,
+    }
+    let rejection = Rejection::RolledBack;
+    let note = format!("{} : {rejection}", adzero_storage::LIST_ROLLBACK_NOTE);
+    store.record_list_check(&source.name, Some(&note), now)?;
+    Ok(UpdateOutcome::Rejected(rejection))
 }
 
 /// Met à jour toutes les sources actives. Renvoie le résultat de chacune.

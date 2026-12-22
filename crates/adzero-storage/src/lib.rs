@@ -10,7 +10,7 @@
 use std::net::IpAddr;
 use std::path::Path;
 use std::str::FromStr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adzero_core::decision::Reason;
 use adzero_core::device::{InvalidName, validate_name};
@@ -21,7 +21,7 @@ use adzero_core::{
 };
 use adzero_rules::{Domain, ListCategory};
 use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use thiserror::Error;
 
 /// La version du schéma que cette version d'ADZERO sait lire.
@@ -35,6 +35,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0005_list_signatures.sql"),
     include_str!("../migrations/0006_network_clients.sql"),
 ];
+
+/// Attente au plus d'un verrou tenu par une autre connexion.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const PAUSED_UNTIL: &str = "protection.paused_until";
 
@@ -206,6 +209,11 @@ pub struct NetworkClient {
     pub device: Option<DeviceId>,
 }
 
+/// Début de la dernière note (`last_error`) d'une liste dont la version
+/// annulée par un retour arrière est encore servie par la source : un choix
+/// de l'utilisateur, pas un échec de mise à jour.
+pub const LIST_ROLLBACK_NOTE: &str = "retour arrière en vigueur";
+
 /// Au plus autant d'appareils vus gardés (les plus anciens partent d'abord).
 pub const MAX_NETWORK_CLIENTS: usize = 1024;
 
@@ -216,9 +224,18 @@ pub struct Store {
 
 impl Store {
     /// Ouvre (ou crée) la base `path` et la met au schéma courant.
+    ///
+    /// Plusieurs processus peuvent ouvrir la même base au même moment
+    /// (l'application iOS et son extension réseau, la passerelle et une
+    /// commande `adzero`) : l'attente d'un verrou est posée avant tout accès,
+    /// et la mise au schéma se fait sous verrou d'écriture.
     pub fn open(path: impl AsRef<Path>) -> Result<Store> {
         let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        // Passer une base neuve en WAL demande un verrou exclusif que SQLite
+        // n'attend pas toujours (il répond « occupé » sans attendre quand deux
+        // connexions lisent puis veulent écrire) : on réessaie.
+        retry_busy(|| Ok(conn.pragma_update(None, "journal_mode", "WAL")?))?;
         Store::init(conn)
     }
 
@@ -229,8 +246,8 @@ impl Store {
 
     fn init(mut conn: Connection) -> Result<Store> {
         conn.pragma_update(None, "foreign_keys", true)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
-        migrate(&mut conn)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        retry_busy(|| migrate(&mut conn))?;
         Ok(Store { conn })
     }
 
@@ -871,7 +888,12 @@ impl Store {
     }
 
     /// Enregistre l'adresse matérielle et le nom trouvés pour `address`
-    /// (`hostname` à `None` : cherché, pas trouvé).
+    /// (`hostname` à `None` : cherché, pas trouvé ; le nom déjà connu reste).
+    ///
+    /// Une adresse matérielle connue remplacée par une autre signale un autre
+    /// appareil à la même adresse (bail DHCP réattribué) : le nom de l'ancien
+    /// est remplacé par `hostname`, même absent, et ses compteurs repartent
+    /// de zéro.
     pub fn set_network_client_details(
         &self,
         address: IpAddr,
@@ -879,8 +901,17 @@ impl Store {
         hostname: Option<&str>,
         now: UnixSeconds,
     ) -> Result<()> {
+        // Dans un UPDATE, `mac` désigne toujours l'ancienne valeur.
         self.conn.execute(
-            "UPDATE network_clients SET mac = coalesce(?2, mac), hostname = coalesce(?3, hostname), named_at = ?4
+            "UPDATE network_clients SET
+               hostname = CASE WHEN ?2 IS NOT NULL AND mac IS NOT NULL AND mac <> ?2
+                               THEN ?3 ELSE coalesce(?3, hostname) END,
+               first_seen = CASE WHEN ?2 IS NOT NULL AND mac IS NOT NULL AND mac <> ?2
+                                 THEN last_seen ELSE first_seen END,
+               queries = CASE WHEN ?2 IS NOT NULL AND mac IS NOT NULL AND mac <> ?2
+                              THEN 0 ELSE queries END,
+               mac = coalesce(?2, mac),
+               named_at = ?4
              WHERE address = ?1",
             params![address.to_canonical().to_string(), mac, hostname, now],
         )?;
@@ -1005,12 +1036,32 @@ impl Store {
     }
 }
 
+/// Réessaie `f` tant que la base est occupée par une autre connexion, au plus
+/// [`BUSY_TIMEOUT`].
+fn retry_busy<T>(mut f: impl FnMut() -> Result<T>) -> Result<T> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match f() {
+            Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(e, _)))
+                if matches!(e.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Met la base au schéma courant. La version est lue sous verrou d'écriture
+/// (transaction `IMMEDIATE`) : une autre connexion qui migre au même moment
+/// est attendue, et ses migrations ne sont pas rejouées.
 fn migrate(conn: &mut Connection) -> Result<()> {
-    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version > SCHEMA_VERSION {
         return Err(StoreError::NewerSchema { found: version });
     }
-    let tx = conn.transaction()?;
     for (index, sql) in MIGRATIONS
         .iter()
         .enumerate()

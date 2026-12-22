@@ -14,8 +14,9 @@ public enum Tunnel {
     /// Intervalle de mise à jour des listes téléchargées.
     public static let updateHours: TimeInterval = 24
 
-    /// Taille maximale d'une liste téléchargée par l'extension, dont la
-    /// mémoire est limitée par iOS (l'application en accepte davantage).
+    /// Taille maximale d'une liste téléchargée, par l'extension comme par
+    /// l'application : toute liste installée dans le dossier commun est
+    /// chargée par l'extension, dont la mémoire est limitée par iOS.
     public static let extensionMaxListBytes = 8 * 1024 * 1024
 
     /// Famille d'adresses d'un paquet IP, pour `NEPacketTunnelFlow`.

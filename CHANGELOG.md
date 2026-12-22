@@ -1,5 +1,81 @@
 # Journal des modifications
 
+## 0.14.0 — revue complète du dépôt : 64 défauts corrigés
+
+Revue de tout le dépôt par zones (DNS, règles, réseau, stockage, mises à
+jour, API et centre de contrôle, commande, paquets et CI, Android, iOS,
+site), chaque constat vérifié par un second relecteur avant correction,
+puis chaque correctif relu ; deux tours de suites.
+
+- **Critique — listes** : les règles de navigateur `#$#`, `#%#`, `#@$#`,
+  `$$`... (fréquentes dans les listes AdGuard du catalogue) étaient lues
+  comme un nom de domaine et bloquaient le site entier. Elles sont
+  désormais écartées, comme toute ligne dont un « # » est collé au nom ou
+  dont le « commentaire » commence par une marque cosmétique.
+- **Passerelle** :
+  - mise à jour automatique : `dpkg` ne s'arrête plus sur la question du
+    fichier de configuration modifié (paquet laissé à moitié installé) ;
+    messages exacts selon l'état réel du paquet ;
+  - la publication n'a lieu qu'après la CI complète sur le commit étiqueté,
+    et la clé de production ne signe plus les paquets des branches ;
+  - réglages oui/non : « oui »/« non » acceptés, valeur vide = par défaut
+    (le service ne s'arrêtait plus de démarrer) ; `doctor` lit
+    `adzero.env` comme systemd ;
+  - listes jamais installées retentées vite (5 min, doublé) au lieu
+    d'attendre 24 h ; un fichier de liste supprimé ou illisible ne fige
+    plus les autres listes ; rechargement sans bloquer les réponses DNS ;
+  - DNS : nom lu exactement (espacements refusés), réponses
+    SERVFAIL/tronquées avec leur question, une réponse tardive à une autre
+    question n'est plus relayée à un autre client ; réponses d'erreur sans
+    question et réponses de mise à jour dynamique (RFC 2136) acceptées ;
+  - domaines essentiels complétés (sondes de connectivité Windows et
+    Ubuntu, serveurs d'heure Apple et Android) ;
+  - retour arrière d'une liste : il dure tant que la source sert la
+    version annulée, se voit (« retour arrière en vigueur », champ
+    `rolled_back`) sans compter comme un échec, et marche aussi depuis le
+    centre de contrôle ;
+  - adresse `http://utilisateur@hôte` refusée (passait en clair) ; deux
+    installations simultanées d'une liste ne s'écrasent plus ;
+  - appareils du réseau : un nom est recherché de nouveau quand l'adresse
+    change de machine ; compteur TCP qui fuyait corrigé ; diagnostic plus
+    juste (amont qui répond SERVFAIL, listes locales, découverte coupée).
+- **Centre de contrôle et API** :
+  - le téléchargement d'une liste ne fige plus l'API (verrou relâché ;
+    409 si une mise à jour de la même liste est en cours) ;
+  - échéance de 30 s par requête, y compris en TLS ; 16 connexions au plus
+    par adresse sur le réseau ;
+  - autorité réservée aux serveurs TLS (ni courriel ni logiciel) pour une
+    autorité créée à partir de cette version ; port en clair limité à la
+    page d'installation (308 vers HTTPS sinon) ;
+  - nouvelle version de la page avec ses propres fichiers (cache), textes
+    et interrupteurs justes.
+- **Android** : plus de plantage quand l'écran se ferme ; transmission DNS
+  en parallèle avec délai (un résolveur muet ne coupe plus tout) ; DNS sur
+  TCP refusé tout de suite (RST) au lieu d'attendre ; avertissement quand
+  « Bloquer les connexions sans VPN » est coché (incompatible avec un VPN
+  DNS seul) ; listes resynchronisées entre l'application et le service ;
+  base exclue des sauvegardes.
+- **iOS** : changement de réseau Wi-Fi suivi (résolveurs mis à jour) ;
+  DNS sur TCP refusé tout de suite ; listes changées dans l'application
+  vues par l'extension ; plafond de taille respecté ; base exclue de la
+  sauvegarde iCloud ; vérification quotidienne sur l'horloge murale.
+- **Mobile, commun** : « protection active » seulement avec des règles
+  chargées ; mises à jour des listes sur une connexion à part, sans bloquer
+  le filtrage.
+- **Site** : nouvelle version servie avec ses propres fichiers ; page hors
+  ligne ; plusieurs onglets ; bandeaux qui ne recouvrent plus la
+  navigation ; promesses ramenées à ce qui est essayé (téléviseurs,
+  applications, sauvegarde) ; captures régénérées.
+- **Fuzzing** : la cible `engine` accepte le RST TCP et ses graines
+  atteignent enfin le chemin DNS ; nouvelles propriétés pour `dns` et
+  `lists`.
+- **Documentation** mise en accord avec le code (D5, D6, D8, API, FFI,
+  signatures, mises à jour, guide).
+
+Limites connues, documentées : le DNS sur TCP n'est pas relayé par les
+applications (refusé tout de suite) ; « Bloquer les connexions sans VPN »
+d'Android est incompatible avec un VPN qui ne transporte que le DNS.
+
 ## 0.13.0 — diagnostic et guide de l'utilisateur
 
 - **`adzero doctor`** : vérifie l'horloge, la protection, les listes

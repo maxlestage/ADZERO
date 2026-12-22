@@ -1,19 +1,23 @@
 //! Les points d'accès de l'API.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::str::FromStr;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use adzero_compatibility::Entry;
 use adzero_core::{Device, DeviceId, DeviceKind, Statistics};
 use adzero_rules::Domain;
 use adzero_storage::{ApiClient, DetectionRecord, ListSource};
-use adzero_update::{UpdateOutcome, rollback, update};
+use adzero_update::{Fetched, Fetcher, UpdateOutcome, check_url, rollback, signature_url, update};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{
-    Api, Caller, Request, Response, new_pairing_code, random_token, redeem_pairing_code, token_hash,
+    Api, Caller, Request, Response, SharedFetcher, new_pairing_code, random_token, redeem_pairing_code,
+    token_hash,
 };
 
 /// Nombre de détections renvoyées par défaut, et au plus.
@@ -465,6 +469,11 @@ fn list_json(s: &ListSource) -> Value {
         "last_checked": s.last_checked,
         "last_updated": s.last_updated,
         "last_error": s.last_error,
+        // Retour arrière en vigueur : un choix de l'utilisateur, pas une erreur.
+        "rolled_back": s
+            .last_error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(adzero_storage::LIST_ROLLBACK_NOTE)),
         "signing_key_id": s
             .public_key
             .as_deref()
@@ -492,7 +501,60 @@ struct UpdateOptions {
     force: bool,
 }
 
-fn update_list(api: &mut Api, name: &str, bytes: &[u8], now: i64) -> Result<Response> {
+/// Le nom de la liste si `request` est `POST /api/v1/lists/{nom}/update`,
+/// reconnu exactement comme dans [`route`].
+pub(crate) fn list_update_target<'a>(request: &Request<'a>) -> Option<&'a str> {
+    if request.method != "POST" {
+        return None;
+    }
+    let rest = request.path.strip_prefix("/api/v1/")?;
+    let segments: Vec<&'a str> = rest.trim_end_matches('/').split('/').collect();
+    match segments.as_slice() {
+        ["lists", name, "update"] => Some(name),
+        _ => None,
+    }
+}
+
+/// Marque une liste « en cours de mise à jour » ; la marque tombe avec lui.
+pub(crate) struct Busy {
+    updating: Arc<Mutex<HashSet<String>>>,
+    name: String,
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.updating
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.name);
+    }
+}
+
+/// Une mise à jour de liste préparée sous le verrou de l'API : ce qu'il faut
+/// télécharger, sans la base.
+pub(crate) struct ListDownload {
+    name: String,
+    url: String,
+    etag: Option<String>,
+    signed: bool,
+    force: bool,
+    fetcher: SharedFetcher,
+    _busy: Busy,
+}
+
+/// Le résultat d'un téléchargement.
+type Fetch = std::result::Result<Fetched, String>;
+
+/// Ce qui a été téléchargé, hors du verrou.
+pub(crate) struct Downloaded {
+    download: ListDownload,
+    list: Option<Fetch>,
+    signature: Option<Fetch>,
+}
+
+/// Première étape, sous le verrou : la liste existe, les options sont
+/// lisibles, aucune autre mise à jour de cette liste n'est en cours.
+pub(crate) fn prepare_list_update(api: &Api, name: &str, bytes: &[u8]) -> Result<ListDownload> {
     let source = list_source(api, name)?;
     let UpdateOptions { force } = if bytes.is_empty() {
         UpdateOptions::default()
@@ -502,19 +564,120 @@ fn update_list(api: &mut Api, name: &str, bytes: &[u8], now: i64) -> Result<Resp
     let Some(dir) = &api.lists else {
         return Err(Response::error(500, "dossier des listes indisponible"));
     };
-    let outcome = update(&mut api.store, dir, api.fetcher.as_ref(), &source, force, now)?;
-    Ok(Response::ok(match outcome {
-        UpdateOutcome::Installed {
-            rules,
-            previous_rules,
-            sha256,
-        } => {
-            json!({ "result": "installed", "rules": rules, "previous_rules": previous_rules, "sha256": sha256 })
-        }
-        UpdateOutcome::Unchanged => json!({ "result": "unchanged" }),
-        UpdateOutcome::Rejected(r) => json!({ "result": "rejected", "reason": r.to_string() }),
-        UpdateOutcome::Failed(e) => json!({ "result": "failed", "reason": e }),
-    }))
+    if !api
+        .updating
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(source.name.clone())
+    {
+        return Err(Response::error(
+            409,
+            format!("« {name} » est déjà en cours de mise à jour : patienter"),
+        ));
+    }
+    let busy = Busy {
+        updating: api.updating.clone(),
+        name: source.name.clone(),
+    };
+    // Exactement l'étiquette que `update` enverra (version en service, ou
+    // version annulée après un retour arrière) : sinon le rejeu échouerait.
+    let etag = adzero_update::request_etag(&api.store, dir, &source)?;
+    Ok(ListDownload {
+        name: source.name,
+        url: source.url,
+        etag,
+        signed: source.public_key.is_some(),
+        force,
+        fetcher: api.fetcher.clone(),
+        _busy: busy,
+    })
+}
+
+/// Deuxième étape, **sans** le verrou de l'API : la liste et sa signature.
+pub(crate) fn download(download: ListDownload) -> Downloaded {
+    if check_url(&download.url).is_err() {
+        // `update` refusera l'adresse sans rien télécharger.
+        return Downloaded {
+            download,
+            list: None,
+            signature: None,
+        };
+    }
+    let list = download.fetcher.fetch(&download.url, download.etag.as_deref());
+    let signature = (download.signed && matches!(list, Ok(Fetched::Body { .. })))
+        .then(|| download.fetcher.fetch(&signature_url(&download.url), None));
+    Downloaded {
+        download,
+        list: Some(list),
+        signature,
+    }
+}
+
+/// Rejoue pour `update` ce qui a été téléchargé hors du verrou. Une
+/// adresse ou une étiquette qui ne correspond plus (la source a changé
+/// entre-temps) échoue : la version en service reste.
+struct Replay {
+    url: String,
+    etag: Option<String>,
+    list: RefCell<Option<Fetch>>,
+    signature: RefCell<Option<Fetch>>,
+}
+
+impl Fetcher for Replay {
+    fn fetch(&self, url: &str, etag: Option<&str>) -> std::result::Result<Fetched, String> {
+        let stored = if url == self.url && etag == self.etag.as_deref() {
+            self.list.borrow_mut().take()
+        } else if url == signature_url(&self.url) && etag.is_none() {
+            self.signature.borrow_mut().take()
+        } else {
+            None
+        };
+        stored.unwrap_or_else(|| Err("la liste a changé pendant le téléchargement : réessayer".to_owned()))
+    }
+}
+
+/// Troisième étape, sous le verrou : valider et installer ce qui a été
+/// téléchargé, avec la source telle qu'elle est maintenant.
+pub(crate) fn finish_list_update(api: &mut Api, downloaded: Downloaded, now: i64) -> Response {
+    let Downloaded {
+        download,
+        list,
+        signature,
+    } = downloaded;
+    let result = (|| {
+        let source = list_source(api, &download.name)?;
+        let Some(dir) = &api.lists else {
+            return Err(Response::error(500, "dossier des listes indisponible"));
+        };
+        let replay = Replay {
+            url: download.url.clone(),
+            etag: download.etag.clone(),
+            list: RefCell::new(list),
+            signature: RefCell::new(signature),
+        };
+        let outcome = update(&mut api.store, dir, &replay, &source, download.force, now)?;
+        Ok(Response::ok(match outcome {
+            UpdateOutcome::Installed {
+                rules,
+                previous_rules,
+                sha256,
+            } => {
+                json!({ "result": "installed", "rules": rules, "previous_rules": previous_rules, "sha256": sha256 })
+            }
+            UpdateOutcome::Unchanged => json!({ "result": "unchanged" }),
+            UpdateOutcome::Rejected(r) => json!({ "result": "rejected", "reason": r.to_string() }),
+            UpdateOutcome::Failed(e) => json!({ "result": "failed", "reason": e }),
+        }))
+    })();
+    // La marque « en cours » tombe une fois la version installée.
+    drop(download);
+    result.unwrap_or_else(|response| response)
+}
+
+/// Les trois étapes d'un coup (traitement sans serveur).
+fn update_list(api: &mut Api, name: &str, bytes: &[u8], now: i64) -> Result<Response> {
+    let prepared = prepare_list_update(api, name, bytes)?;
+    Ok(finish_list_update(api, download(prepared), now))
 }
 
 fn rollback_list(api: &mut Api, name: &str, now: i64) -> Result<Response> {

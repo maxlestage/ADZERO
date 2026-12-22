@@ -22,6 +22,10 @@ const MAX_PENDING: usize = 4096;
 /// Un nom introuvable est recherché de nouveau au bout d'un jour.
 const RENAME_AFTER: UnixSeconds = DAY;
 
+/// Un nom trouvé est vérifié de nouveau au bout d'une semaine (le routeur a
+/// pu le changer, ou donner l'adresse à un autre appareil).
+const REFRESH_NAME_AFTER: UnixSeconds = 7 * DAY;
+
 /// Les clients vus depuis la dernière écriture : adresse et nombre de requêtes.
 #[derive(Debug, Clone, Default)]
 pub struct ClientLog(Arc<Mutex<HashMap<IpAddr, u64>>>);
@@ -107,8 +111,10 @@ pub fn lookup_name(upstream: SocketAddr, ip: IpAddr, timeout: Duration) -> Optio
 }
 
 /// Complète les appareils vus : adresse matérielle d'après `arp`, et nom
-/// d'après `upstream` pour ceux dont le nom n'a jamais été cherché, ou
-/// cherché sans succès il y a plus d'un jour. Renvoie le nombre d'appareils
+/// d'après `upstream` pour ceux dont le nom n'a jamais été cherché, cherché
+/// sans succès il y a plus d'un jour, trouvé il y a plus d'une semaine, ou
+/// dont l'adresse matérielle a changé (un autre appareil a repris l'adresse :
+/// le nom de l'ancien ne lui est pas laissé). Renvoie le nombre d'appareils
 /// complétés.
 pub fn enrich(
     store: &Store,
@@ -122,7 +128,13 @@ pub fn enrich(
         let mac = arp
             .get(&client.address)
             .filter(|m| client.mac.as_ref() != Some(*m));
-        let rename = client.hostname.is_none() && client.named_at.is_none_or(|at| now - at >= RENAME_AFTER);
+        let other_device = mac.is_some() && client.mac.is_some();
+        let delay = if client.hostname.is_some() {
+            REFRESH_NAME_AFTER
+        } else {
+            RENAME_AFTER
+        };
+        let rename = other_device || client.named_at.is_none_or(|at| now - at >= delay);
         if mac.is_none() && !rename {
             continue;
         }
@@ -233,5 +245,87 @@ mod tests {
         // Rien à refaire tout de suite ; le nom manquant est recherché un jour plus tard.
         assert_eq!(enrich(&store, upstream, &arp, timeout, 1060).unwrap(), 0);
         assert_eq!(enrich(&store, upstream, &arp, timeout, 1000 + DAY).unwrap(), 1);
+    }
+
+    /// Un « routeur » qui donne le nom courant de `name` à toute adresse
+    /// (NXDOMAIN s'il n'y en a pas).
+    fn router(name: Arc<Mutex<Option<&'static str>>>) -> SocketAddr {
+        let router = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let upstream = router.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            while let Ok((len, from)) = router.recv_from(&mut buf) {
+                let mut out = buf[..len].to_vec();
+                out[2] = 0x81;
+                out[3] = 0x80;
+                match *name.lock().unwrap() {
+                    Some(name) => {
+                        let mut rdata = Vec::new();
+                        for label in name.split('.') {
+                            rdata.push(label.len() as u8);
+                            rdata.extend_from_slice(label.as_bytes());
+                        }
+                        rdata.push(0);
+                        out[6..8].copy_from_slice(&1u16.to_be_bytes());
+                        out.extend_from_slice(&[0xC0, 0x0C, 0, 12, 0, 1, 0, 0, 0, 60, 0, rdata.len() as u8]);
+                        out.extend_from_slice(&rdata);
+                    }
+                    None => out[3] = 0x83,
+                }
+                let _ = router.send_to(&out, from);
+            }
+        });
+        upstream
+    }
+
+    #[test]
+    fn adresse_reprise_par_un_autre_appareil() {
+        let name = Arc::new(Mutex::new(Some("lgwebostv.lan")));
+        let upstream = router(name.clone());
+        let mut store = Store::open_in_memory().unwrap();
+        let address = ip("192.168.1.23");
+        store.record_network_clients(&[(address, 3)], 1000).unwrap();
+        let timeout = Duration::from_secs(2);
+        let tv = HashMap::from([(address, "a4:5e:60:11:22:33".to_owned())]);
+        assert_eq!(enrich(&store, upstream, &tv, timeout, 1000).unwrap(), 1);
+        let details = |store: &Store| {
+            let c = store.network_clients().unwrap().remove(0);
+            (c.mac, c.hostname)
+        };
+        assert_eq!(
+            details(&store),
+            (
+                Some("a4:5e:60:11:22:33".to_owned()),
+                Some("lgwebostv.lan".to_owned())
+            )
+        );
+
+        // Le bail est donné à un téléphone sans nom : le nom du téléviseur
+        // ne lui est pas laissé.
+        *name.lock().unwrap() = None;
+        let phone = HashMap::from([(address, "02:11:22:33:44:55".to_owned())]);
+        assert_eq!(enrich(&store, upstream, &phone, timeout, 1060).unwrap(), 1);
+        assert_eq!(details(&store), (Some("02:11:22:33:44:55".to_owned()), None));
+
+        // Le routeur lui donne un nom : trouvé à la recherche suivante.
+        *name.lock().unwrap() = Some("pixel.lan");
+        assert_eq!(enrich(&store, upstream, &phone, timeout, 1120).unwrap(), 0);
+        assert_eq!(enrich(&store, upstream, &phone, timeout, 1060 + DAY).unwrap(), 1);
+        assert_eq!(
+            details(&store),
+            (Some("02:11:22:33:44:55".to_owned()), Some("pixel.lan".to_owned()))
+        );
+
+        // Un nom trouvé est vérifié de nouveau au bout d'une semaine.
+        *name.lock().unwrap() = Some("pixel-de-max.lan");
+        assert_eq!(
+            enrich(&store, upstream, &phone, timeout, 1060 + 2 * DAY).unwrap(),
+            0
+        );
+        assert_eq!(
+            enrich(&store, upstream, &phone, timeout, 1060 + 8 * DAY).unwrap(),
+            1
+        );
+        assert_eq!(details(&store).1.as_deref(), Some("pixel-de-max.lan"));
     }
 }

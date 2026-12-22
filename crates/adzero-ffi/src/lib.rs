@@ -13,7 +13,9 @@
 //! 2. Chaque requête DNS : [`Engine::handle_dns`]. Rapide, sans entrée/sortie,
 //!    appelable depuis plusieurs fils à la fois ; ne bloque jamais.
 //! 3. Toutes les quelques secondes : [`Engine::maintain`] écrit les détections
-//!    et relit la configuration (liste blanche, pause, listes modifiées).
+//!    et relit la configuration (liste blanche, pause, listes ajoutées,
+//!    retirées, désactivées ou modifiées, y compris par un autre moteur sur
+//!    la même base).
 //! 4. À l'arrêt : [`Engine::flush`].
 //!
 //! ## Téléchargement des listes
@@ -27,8 +29,8 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, Instant, SystemTime};
 
 use adzero_compatibility::Matrix;
 use adzero_core::time::now;
@@ -41,6 +43,8 @@ use adzero_update::{Fetched, Fetcher, ListDir, UpdateError, UpdateOutcome, check
 
 uniffi::setup_scaffolding!();
 
+mod tcp;
+
 /// Détections en attente d'écriture, au plus. Au-delà, elles sont perdues
 /// plutôt que de ralentir une réponse DNS.
 const QUEUE: usize = 10_000;
@@ -51,6 +55,9 @@ const PURGE_EVERY: Duration = Duration::from_secs(86_400);
 const TUNNEL_MTU: usize = 1500;
 /// Port DNS.
 const DNS_PORT: u16 = 53;
+/// Un ensemble de listes qui n'a pas pu être chargé par la maintenance est
+/// retenté dès qu'un de ses fichiers change, et au plus tard après ce délai.
+const RETRY_LISTS: Duration = Duration::from_secs(60);
 
 // ---- Erreurs ---------------------------------------------------------------
 
@@ -241,7 +248,8 @@ pub struct LoadedList {
 pub struct EngineStatus {
     /// Version du moteur.
     pub version: String,
-    /// Protection active (pas en pause).
+    /// Protection active : pas en pause, et au moins une règle chargée (sans
+    /// règle, le tunnel ne bloque rien).
     pub protection_active: bool,
     /// Fin de la pause en cours (secondes Unix).
     pub paused_until: Option<i64>,
@@ -291,6 +299,10 @@ pub struct ListSourceInfo {
     pub last_error: Option<String>,
     /// Identifiant de la clé dont la signature est exigée (listes signées).
     pub signing_key_id: Option<String>,
+    /// Retour arrière en vigueur : la source sert encore la version annulée,
+    /// qui n'est pas réinstallée. Un choix de l'utilisateur, pas une erreur
+    /// (`last_error` en porte alors l'explication).
+    pub rolled_back: bool,
 }
 
 /// Une liste du catalogue recommandé (publicités du monde entier et de
@@ -427,6 +439,41 @@ impl Fetcher for ForeignFetcher {
 struct Background {
     maintenance: Maintenance,
     last_purge: Option<Instant>,
+    /// Le dernier ensemble de listes qui n'a pas pu être chargé.
+    failed_lists: Option<FailedLists>,
+}
+
+/// Un ensemble de listes illisible (fichier disparu entre-temps, droits,
+/// octets non UTF-8) : la maintenance ne le relit pas toutes les quelques
+/// secondes, seulement quand un fichier change ou après [`RETRY_LISTS`].
+struct FailedLists {
+    stamps: Vec<(PathBuf, Option<FileStamp>)>,
+    at: Instant,
+}
+
+/// Taille et date de modification d'un fichier de liste.
+type FileStamp = (u64, Option<SystemTime>);
+
+fn stamps(files: &[ListFile]) -> Vec<(PathBuf, Option<FileStamp>)> {
+    files
+        .iter()
+        .map(|f| {
+            let stamp = std::fs::metadata(&f.path)
+                .ok()
+                .map(|m| (m.len(), m.modified().ok()));
+            (f.path.clone(), stamp)
+        })
+        .collect()
+}
+
+/// Qui demande la synchronisation des listes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SyncBy {
+    /// Une action de l'utilisateur : une liste illisible lui est signalée.
+    Action,
+    /// La maintenance périodique (fail-open) : une liste illisible laisse les
+    /// règles précédentes en service, sans erreur, et sera retentée.
+    Maintenance,
 }
 
 /// Le moteur ADZERO d'un appareil.
@@ -436,6 +483,11 @@ pub struct Engine {
     records: SyncSender<adzero_storage::DetectionRecord>,
     background: Mutex<Background>,
     store: Mutex<Store>,
+    /// Chemin de la base : la mise à jour des listes y ouvre sa propre
+    /// connexion.
+    database: PathBuf,
+    /// Tenu pendant une mise à jour ou un retour arrière des listes.
+    updating: Mutex<()>,
     dir: ListDir,
     bundled: Vec<ListFile>,
 }
@@ -451,11 +503,36 @@ impl Engine {
         list_files(&self.bundled, &self.dir, store)
     }
 
-    /// Recharge les listes si leur ensemble a changé ; les fichiers modifiés
-    /// sont relus par [`Engine::maintain`].
+    /// Recharge les listes si leur ensemble a changé, sinon relit les
+    /// fichiers modifiés et la configuration.
     fn sync_lists(&self) -> Result<(), EngineError> {
-        let files = self.list_files(&lock(&self.store))?;
-        let mut background = lock(&self.background);
+        self.sync_lists_locked(&mut lock(&self.background), SyncBy::Action)
+            .map(drop)
+    }
+
+    /// Met l'ensemble des listes chargées en accord avec les sources actives
+    /// de la base, puis relit les fichiers modifiés et la configuration.
+    /// Renvoie vrai si le filtre a changé.
+    ///
+    /// L'ensemble est lu en tenant `background` : deux appels concurrents ne
+    /// peuvent pas installer un ensemble périmé. Il est relu à chaque
+    /// maintenance : une source ajoutée, retirée ou désactivée par un autre
+    /// moteur sur la même base (l'application iOS et son extension) est vue.
+    ///
+    /// Si le nouvel ensemble est illisible, les listes précédentes restent en
+    /// service et la configuration (liste blanche, pause) est relue quand
+    /// même. Pour la maintenance ([`SyncBy::Maintenance`]), ce n'est pas une
+    /// erreur : l'ensemble sera retenté quand un de ses fichiers changera, ou
+    /// après [`RETRY_LISTS`].
+    fn sync_lists_locked(&self, background: &mut Background, by: SyncBy) -> Result<bool, EngineError> {
+        let files = match self.list_files(&lock(&self.store)) {
+            Ok(files) => files,
+            Err(e) if by == SyncBy::Maintenance => {
+                eprintln!("adzero : sources des listes illisibles, les listes en service restent : {e}");
+                return Ok(background.maintenance.refresh(now())?);
+            }
+            Err(e) => return Err(e),
+        };
         let loaded: Vec<PathBuf> = background
             .maintenance
             .lists()
@@ -463,12 +540,50 @@ impl Engine {
             .map(|l| l.path)
             .collect();
         let wanted: Vec<&PathBuf> = files.iter().map(|f| &f.path).collect();
-        if loaded.iter().collect::<Vec<_>>() != wanted {
-            background.maintenance.set_lists(files, now())?;
-        } else {
-            background.maintenance.refresh(now())?;
+        if loaded.iter().collect::<Vec<_>>() == wanted {
+            background.failed_lists = None;
+            return Ok(background.maintenance.refresh(now())?);
         }
-        Ok(())
+        let stamps = stamps(&files);
+        let retry_later = background
+            .failed_lists
+            .as_ref()
+            .is_some_and(|f| f.stamps == stamps && f.at.elapsed() < RETRY_LISTS);
+        if by == SyncBy::Maintenance && retry_later {
+            return Ok(background.maintenance.refresh(now())?);
+        }
+        match background.maintenance.set_lists(files, now()) {
+            Ok(()) => {
+                background.failed_lists = None;
+                Ok(true)
+            }
+            Err(e) => {
+                background.failed_lists = Some(FailedLists {
+                    stamps,
+                    at: Instant::now(),
+                });
+                let changed = background.maintenance.refresh(now())?;
+                match by {
+                    SyncBy::Action => Err(e.into()),
+                    SyncBy::Maintenance => {
+                        eprintln!("adzero : {e} ; les listes précédentes restent en service");
+                        Ok(changed)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Réserve les listes pour une mise à jour ou un retour arrière. Une
+    /// seconde demande ne l'attend pas : elle est refusée.
+    fn begin_update(&self) -> Result<MutexGuard<'_, ()>, EngineError> {
+        match self.updating.try_lock() {
+            Ok(guard) => Ok(guard),
+            Err(TryLockError::Poisoned(e)) => Ok(e.into_inner()),
+            Err(TryLockError::WouldBlock) => Err(invalid(
+                "une mise à jour des listes est déjà en cours : réessayer dans un moment",
+            )),
+        }
     }
 }
 
@@ -524,8 +639,11 @@ impl Engine {
             background: Mutex::new(Background {
                 maintenance,
                 last_purge: None,
+                failed_lists: None,
             }),
             store: Mutex::new(store),
+            database: db,
+            updating: Mutex::new(()),
             dir,
             bundled,
         }))
@@ -534,9 +652,16 @@ impl Engine {
     /// Ce qu'il faut faire d'un paquet IP lu dans le tunnel de cet appareil
     /// (`VpnService`, Packet Tunnel). Le tunnel ne reçoit que le trafic vers
     /// l'adresse DNS virtuelle d'ADZERO.
+    ///
+    /// Le DNS sur TCP n'est pas relayé : une connexion au port DNS est
+    /// refusée aussitôt (RST), pour que le client, qui la tente après une
+    /// réponse tronquée, n'attende pas son délai.
     pub fn handle_packet(&self, packet: Vec<u8>) -> PacketVerdict {
         let Some(datagram) = parse_udp(&packet) else {
-            return PacketVerdict::Ignore;
+            return match tcp::reset(&packet, DNS_PORT) {
+                Some(packet) => PacketVerdict::Respond { packet },
+                None => PacketVerdict::Ignore,
+            };
         };
         if datagram.flow.destination_port != DNS_PORT {
             return PacketVerdict::Ignore;
@@ -576,18 +701,29 @@ impl Engine {
         }
     }
 
-    /// Écrit les détections, relit la configuration et les listes modifiées,
-    /// purge l'historique ancien une fois par jour. À appeler toutes les
-    /// quelques secondes. Renvoie vrai si le filtre a changé.
+    /// Écrit les détections, relit la configuration, l'ensemble des listes
+    /// actives et les listes modifiées, purge l'historique ancien une fois
+    /// par jour. À appeler toutes les quelques secondes. Renvoie vrai si le
+    /// filtre a changé.
+    ///
+    /// Une liste illisible (fichier disparu entre-temps, droits, octets non
+    /// UTF-8) n'est pas une erreur : les règles précédentes restent en
+    /// service et elle sera retentée plus tard. Seule la base peut faire
+    /// échouer la maintenance, et la purge est tentée quand même.
     pub fn maintain(&self) -> Result<bool, EngineError> {
         let mut background = lock(&self.background);
         background.maintenance.flush();
-        let changed = background.maintenance.refresh(now())?;
+        let changed = self.sync_lists_locked(&mut background, SyncBy::Maintenance);
         if background.last_purge.is_none_or(|t| t.elapsed() >= PURGE_EVERY) {
-            background.maintenance.purge(now())?;
-            background.last_purge = Some(Instant::now());
+            let purged = background.maintenance.purge(now());
+            if purged.is_ok() {
+                background.last_purge = Some(Instant::now());
+            }
+            let changed = changed?;
+            purged?;
+            return Ok(changed);
         }
-        Ok(changed)
+        changed
     }
 
     /// Écrit les détections en attente (à l'arrêt). Renvoie leur nombre.
@@ -615,12 +751,13 @@ impl Engine {
                 rules: l.rules as u64,
                 skipped: l.skipped as u64,
             })
-            .collect();
+            .collect::<Vec<LoadedList>>();
+        let rules: u64 = lists.iter().map(|l| l.rules).sum();
         let store = lock(&self.store);
         let paused_until = store.paused_until(now())?;
         Ok(EngineStatus {
             version: version(),
-            protection_active: paused_until.is_none(),
+            protection_active: paused_until.is_none() && rules > 0,
             paused_until,
             lists,
             statistics: store.statistics()?.into(),
@@ -734,6 +871,10 @@ impl Engine {
                 enabled: s.enabled,
                 rules: s.rules,
                 last_updated: s.last_updated,
+                rolled_back: s
+                    .last_error
+                    .as_deref()
+                    .is_some_and(|e| e.starts_with(adzero_storage::LIST_ROLLBACK_NOTE)),
                 last_error: s.last_error,
                 signing_key_id: s
                     .public_key
@@ -799,25 +940,42 @@ impl Engine {
     /// Met à jour les sources actives avec le téléchargeur de l'application.
     /// Une version n'est installée que si elle est saine ; les nouvelles
     /// versions servent aussitôt.
+    ///
+    /// Les téléchargements, parfois longs, passent par une connexion à la
+    /// base qui leur est propre : pendant ce temps, les autres appels (état,
+    /// pause, liste blanche, faux positif, maintenance) ne les attendent pas.
+    /// Une seconde mise à jour demandée pendant la première est refusée
+    /// ([`EngineError::Invalid`]).
     pub fn update_lists(&self, fetcher: Arc<dyn ListFetcher>) -> Result<Vec<ListUpdate>, EngineError> {
+        let _updating = self.begin_update()?;
         let fetcher = ForeignFetcher(fetcher);
-        let outcomes = {
-            let mut store = lock(&self.store);
-            adzero_update::update_all(&mut store, &self.dir, &fetcher, now())?
-        };
+        let mut store = Store::open(&self.database)?;
+        let mut updates = Vec::new();
+        for source in store.list_sources()?.into_iter().filter(|s| s.enabled) {
+            match adzero_update::update(&mut store, &self.dir, &fetcher, &source, false, now()) {
+                Ok(outcome) => updates.push(ListUpdate {
+                    name: source.name,
+                    result: outcome.into(),
+                }),
+                // Retirée pendant son téléchargement : la version tout juste
+                // installée ne sert plus.
+                Err(StoreError::NotFound(_)) => {
+                    if store.list_source(&source.name)?.is_none() {
+                        self.dir.remove(&source.name)?;
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        drop(store);
         self.sync_lists()?;
-        Ok(outcomes
-            .into_iter()
-            .map(|(name, outcome)| ListUpdate {
-                name,
-                result: outcome.into(),
-            })
-            .collect())
+        Ok(updates)
     }
 
     /// Remet en service la version précédente de la liste `name`. Renvoie
     /// ses règles.
     pub fn rollback_list(&self, name: String) -> Result<u64, EngineError> {
+        let _updating = self.begin_update()?;
         let rules = {
             let mut store = lock(&self.store);
             let source = store.list_source(&name)?.ok_or_else(|| EngineError::NotFound {
@@ -846,7 +1004,8 @@ impl Engine {
 /// Ce que l'adaptateur doit faire d'un paquet lu dans le tunnel.
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum PacketVerdict {
-    /// Écrire ce paquet dans le tunnel (réponse de blocage).
+    /// Écrire ce paquet dans le tunnel (réponse de blocage, ou refus d'une
+    /// connexion TCP au port DNS).
     Respond {
         /// Le paquet IP complet.
         packet: Vec<u8>,
@@ -858,7 +1017,7 @@ pub enum PacketVerdict {
         /// La requête en attente.
         query: Arc<PendingQuery>,
     },
-    /// Rien à faire (pas une requête DNS sur UDP).
+    /// Rien à faire (ni requête DNS sur UDP, ni connexion TCP au port DNS).
     Ignore,
 }
 
@@ -952,4 +1111,55 @@ pub fn compatibility(platform: String, device_kind: String) -> Result<Compatibil
         verified: entry.verified.is_some(),
         notes: entry.notes,
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_lists_n_installe_jamais_un_ensemble_perime() {
+        let dir = std::env::temp_dir().join(format!("adzero-ffi-unit-{}-sync", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = Engine::new(EngineConfig {
+            database: dir.join("adzero.db").to_string_lossy().into_owned(),
+            bundled_lists: vec![],
+        })
+        .unwrap();
+        engine
+            .add_list(
+                "pubs".into(),
+                "https://listes.example/pubs.txt".into(),
+                ListKind::Ads,
+            )
+            .unwrap();
+        let path = engine.dir.current("pubs");
+        let loaded = |engine: &Engine| -> Vec<PathBuf> {
+            lock(&engine.background)
+                .maintenance
+                .lists()
+                .into_iter()
+                .map(|l| l.path)
+                .collect()
+        };
+        assert_eq!(loaded(&engine), vec![path.clone()]);
+
+        // Une synchronisation (après une mise à jour, par exemple) démarre
+        // pendant qu'une autre tient les listes ; la source est désactivée
+        // entre-temps. Celle qui passe en dernier doit installer l'ensemble
+        // d'après la désactivation, pas celui qu'elle aurait lu avant.
+        let background = lock(&engine.background);
+        let pending = {
+            let engine = engine.clone();
+            std::thread::spawn(move || engine.sync_lists())
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        lock(&engine.store)
+            .set_list_source_enabled("pubs", false)
+            .unwrap();
+        drop(background);
+        pending.join().unwrap().unwrap();
+        assert!(loaded(&engine).is_empty(), "liste désactivée encore chargée");
+    }
 }

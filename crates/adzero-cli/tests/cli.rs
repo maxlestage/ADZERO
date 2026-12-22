@@ -302,9 +302,21 @@ fn listes_telechargees() {
 
     assert!(db.ok(&["lists", "rollback", "pubs"]).contains("2 règles"));
     assert!(db.ok(&["lists", "history", "pubs"]).contains("(annulée)"));
+    // La source sert encore la version annulée : retour arrière en vigueur,
+    // ce n'est pas un échec (code de sortie nul, message clair).
+    *body.lock().unwrap() =
+        "0.0.0.0 a.example.com\n0.0.0.0 b.example.com\n0.0.0.0 c.example.com\n".to_owned();
+    let held = db.ok(&["lists", "update"]);
+    assert!(held.contains("retour arrière en vigueur"), "{held}");
+    assert!(db.ok(&["lists", "list"]).contains("retour arrière en vigueur"));
     db.ok(&["lists", "disable", "pubs"]);
     assert!(db.ok(&["lists", "list"]).contains("inactive"));
-    db.ok(&["lists", "remove", "pubs"]);
+    let removed = db.ok(&["lists", "remove", "pubs"]);
+    // Le service en marche ne la retire qu'au rechargement suivant : dit.
+    assert!(
+        removed.contains("prochain rechargement") && removed.contains("redémarrage"),
+        "{removed}"
+    );
     assert!(!db.0.join("lists").join("pubs.txt").exists());
 }
 
@@ -484,4 +496,246 @@ fn diagnostic() {
         assert!(ids.contains(&id), "{id} absent : {ids:?}");
     }
     assert!(json["errors"].as_u64().unwrap() >= 2);
+}
+
+#[test]
+fn diagnostic_lit_la_configuration_comme_systemd() {
+    let db = Db::new("doctor-env");
+    let config = db.file(
+        "adzero.env",
+        "ADZERO_UPSTREAM='127.0.0.1:9'\nADZERO_LISTEN='127.0.0.1:9'\nADZERO_AUTO_UPGRADE=n\n\
+         ADZERO_DISCOVERY=peut-être\n",
+    );
+    let report = db.run(&["doctor", "--config", &config, "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    let check = |id: &str| {
+        json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap_or_else(|| panic!("{id} absent : {json}"))
+            .clone()
+    };
+    // Entre guillemets simples, l'adresse est lue (comme le fait systemd).
+    let upstream = check("upstream");
+    assert!(
+        !upstream["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Aucun résolveur amont"),
+        "{upstream}"
+    );
+    // « n » coupe la mise à jour automatique, pour doctor comme pour upgrade.
+    let upgrade = check("upgrade");
+    assert_eq!(upgrade["level"], "warning", "{upgrade}");
+    assert!(
+        upgrade["summary"].as_str().unwrap().contains("coupée"),
+        "{upgrade}"
+    );
+    // Une valeur illisible empêche le service de démarrer : signalée.
+    let config = check("config");
+    assert_eq!(config["level"], "error", "{config}");
+    assert!(config["summary"].as_str().unwrap().contains("ADZERO_DISCOVERY"));
+}
+
+#[test]
+fn reglages_vides_comme_absents() {
+    // `ADZERO_DISCOVERY=` dans adzero.env : systemd transmet des valeurs
+    // vides. Le service démarre (valeurs par défaut), et doctor le dit.
+    let db = Db::new("vides");
+    let out = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        .env("ADZERO_CATALOG", "")
+        .env("ADZERO_DISCOVERY", "")
+        .env_remove("ADZERO_UPSTREAM")
+        .arg("--db")
+        .arg(db.0.join("adzero.db"))
+        .arg("serve")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // Il va jusqu'au contrôle du résolveur amont, après les réglages.
+    assert!(stderr.contains("résolveur amont manquant"), "{stderr}");
+    assert!(!stderr.contains("invalid value"), "{stderr}");
+
+    let config = db.file(
+        "adzero.env",
+        "ADZERO_LISTEN=127.0.0.1:9\nADZERO_CATALOG=\nADZERO_DISCOVERY=\nADZERO_AUTO_UPGRADE=\n",
+    );
+    let report = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        .env("ADZERO_CATALOG", "")
+        .env("ADZERO_DISCOVERY", "")
+        .env("ADZERO_AUTO_UPGRADE", "")
+        .arg("--db")
+        .arg(db.0.join("adzero.db"))
+        .args(["doctor", "--config", &config, "--json"])
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+    let checks = json["checks"].as_array().unwrap();
+    assert!(!checks.iter().any(|c| c["id"] == "config"), "{json}");
+    let upgrade = checks.iter().find(|c| c["id"] == "upgrade").unwrap();
+    let summary = upgrade["summary"].as_str().unwrap();
+    assert!(
+        !summary.contains("coupée") && !summary.contains("illisible"),
+        "{upgrade}"
+    );
+}
+
+#[test]
+fn diagnostic_des_listes_locales_avec_le_catalogue_jamais_telecharge() {
+    let db = Db::new("doctor-local");
+    db.ok(&["lists", "add", "pubs", "https://listes.example/pubs.txt"]);
+    // Un démarrage du service avec une liste locale note leur nombre (il
+    // échoue ensuite : le fichier n'existe pas).
+    let missing = db.0.join("absente.txt").to_string_lossy().into_owned();
+    db.fails(&["serve", "--upstream", "192.168.1.1", "--ads", &missing]);
+    let lists = |config: &str| {
+        let report = db.run(&["doctor", "--config", config, "--listen", "127.0.0.1:9", "--json"]);
+        let json: serde_json::Value = serde_json::from_slice(&report.stdout).unwrap();
+        json["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == "lists")
+            .unwrap()
+            .clone()
+    };
+    let config = db.file("absente.env", &format!("ADZERO_ADS={missing}\n"));
+    let check = lists(&config);
+    assert_eq!(check["level"], "error", "{check}");
+    assert!(check["summary"].as_str().unwrap().contains(&missing), "{check}");
+
+    let present = db.file("pubs.txt", "ads.example.com\n");
+    let config = db.file("presente.env", &format!("ADZERO_ADS={present}\n"));
+    let check = lists(&config);
+    assert_eq!(check["level"], "warning", "{check}");
+    assert!(
+        !check["summary"].as_str().unwrap().contains("introuvables"),
+        "{check}"
+    );
+}
+
+/// Un serveur HTTP local qui note les chemins demandés et répond 404.
+fn recording_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/miroir/", listener.local_addr().unwrap());
+    let paths = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = paths.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) > 0 {
+                if let Some(path) = line.split_whitespace().nth(1) {
+                    seen.lock().unwrap().push(path.to_owned());
+                }
+                // Le reste de l'en-tête, jusqu'à la ligne vide.
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+            }
+            let mut out = stream;
+            let _ = write!(
+                out,
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+    (url, paths)
+}
+
+#[test]
+fn mise_a_jour_lit_la_configuration_du_service() {
+    let db = Db::new("upgrade-env");
+    let run = |config: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_adzero"))
+            .env_remove("ADZERO_AUTO_UPGRADE")
+            .env_remove("ADZERO_UPGRADE_URL")
+            .env_remove("ADZERO_UPGRADE_KEY")
+            .arg("upgrade")
+            .args(["--config", config])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // Coupée dans le fichier, en toutes lettres : rien n'est installé, et
+    // la commande dit comment installer quand même.
+    let off = db.file("off.env", "ADZERO_AUTO_UPGRADE=non\n");
+    let out = run(&off, &[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("désactivée"), "{stdout}");
+    assert!(stdout.contains("sudo adzero upgrade --auto 1"), "{stdout}");
+    assert!(stdout.contains(&off), "{stdout}");
+
+    // Vide (dans le fichier et dans l'environnement, comme le transmet
+    // systemd) : comme absente, la mise à jour est active ; ici, faute de
+    // clé, rien n'est installé.
+    let empty = db.file(
+        "vide.env",
+        "ADZERO_AUTO_UPGRADE=\nADZERO_UPGRADE_KEY=/inexistant/miroir.pub\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_adzero"))
+        .env("ADZERO_AUTO_UPGRADE", "")
+        .env_remove("ADZERO_UPGRADE_URL")
+        .env_remove("ADZERO_UPGRADE_KEY")
+        .args(["upgrade", "--config", &empty])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("/inexistant/miroir.pub"), "{stdout}");
+    assert!(!stdout.contains("désactivée"), "{stdout}");
+
+    // La clé du fichier, pas celle par défaut.
+    let missing = db.file("cle.env", "ADZERO_UPGRADE_KEY=/inexistant/miroir.pub\n");
+    let out = run(&missing, &["--check"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("/inexistant/miroir.pub"), "{stdout}");
+
+    // L'adresse du fichier (miroir), pas les publications d'ADZERO.
+    db.ok(&["signature", "keygen", &db.0.join("miroir").to_string_lossy()]);
+    let (url, paths) = recording_server();
+    let mirror = db.file(
+        "miroir.env",
+        &format!(
+            "ADZERO_UPGRADE_URL={url}\nADZERO_UPGRADE_KEY='{}'\n",
+            db.0.join("miroir.pub").display()
+        ),
+    );
+    let out = run(&mirror, &["--check"]);
+    assert!(!out.status.success());
+    assert!(
+        paths.lock().unwrap().iter().any(|p| p == "/miroir/latest.json"),
+        "{:?} ; {}",
+        paths.lock().unwrap(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Une valeur illisible n'est pas prise pour « oui ».
+    let bad = db.file("illisible.env", "ADZERO_AUTO_UPGRADE=peut-être\n");
+    let out = run(&bad, &[]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ADZERO_AUTO_UPGRADE"));
+}
+
+#[test]
+fn cles_au_nom_demande() {
+    let db = Db::new("keygen");
+    let name = db.0.join("publication-2026.12");
+    db.ok(&["signature", "keygen", &name.to_string_lossy()]);
+    assert!(db.0.join("publication-2026.12.key").is_file());
+    assert!(db.0.join("publication-2026.12.pub").is_file());
+    assert!(!db.0.join("publication-2026.key").exists());
+    // Une clé d'un autre nom ne bloque pas celle demandée.
+    let other = db.0.join("autre.1");
+    std::fs::write(db.0.join("autre.key"), "").unwrap();
+    db.ok(&["signature", "keygen", &other.to_string_lossy()]);
+    assert!(db.0.join("autre.1.key").is_file());
 }

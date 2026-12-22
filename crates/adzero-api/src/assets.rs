@@ -61,7 +61,14 @@ pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src '
 /// Les fichiers servis.
 pub(crate) struct Assets {
     files: Vec<Asset>,
+    /// La version des fichiers (`0.13.0-1a2b3c4d5e6f`), aussi nom du cache.
+    version: String,
 }
+
+/// Les fichiers qu'une page charge sous une adresse propre à la version
+/// (`app.js?v=…`) : une page n'est jamais servie avec le script ou le style
+/// d'une autre version, même par le service worker d'une version précédente.
+const VERSIONED: &[(&str, &str)] = &[("href=\"app.css\"", "app.css"), ("src=\"app.js\"", "app.js")];
 
 impl Assets {
     /// Les fichiers, avec le nom du cache hors ligne tiré de leur contenu :
@@ -85,7 +92,14 @@ impl Assets {
         let precache: Vec<String> = FILES
             .iter()
             .filter(|(path, _, _)| !path.contains("splash") && *path != "/sw.js" && *path != "/index.html")
-            .map(|(path, _, _)| format!("\"{}\"", &path[1..]))
+            .map(|(path, _, _)| {
+                let name = &path[1..];
+                if VERSIONED.iter().any(|(_, file)| *file == name) {
+                    format!("\"{name}?v={cache}\"")
+                } else {
+                    format!("\"{name}\"")
+                }
+            })
             .collect();
         let files = FILES
             .iter()
@@ -98,7 +112,7 @@ impl Assets {
                             .into_bytes(),
                     ),
                     "/index.html" => Cow::Owned(
-                        String::from_utf8_lossy(body)
+                        versioned(&String::from_utf8_lossy(body), &cache)
                             .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
                             .into_bytes(),
                     ),
@@ -111,7 +125,15 @@ impl Assets {
                 }
             })
             .collect();
-        Assets { files }
+        Assets {
+            files,
+            version: cache,
+        }
+    }
+
+    /// La page `html` avec les adresses de ses fichiers propres à la version.
+    pub(crate) fn versioned(&self, html: &str) -> String {
+        versioned(html, &self.version)
     }
 
     /// Le fichier servi à `path` (`/` est la page principale).
@@ -130,5 +152,47 @@ impl Assets {
         self.get("/icons/apple-touch-icon.png")
             .filter(|a| a.content_type == PNG)
             .map_or(&[], |a| &a.body)
+    }
+}
+
+fn versioned(html: &str, version: &str) -> String {
+    VERSIONED.iter().fold(html.to_owned(), |html, (attribute, file)| {
+        let (name, _) = attribute.split_once('=').unwrap_or_default();
+        html.replace(attribute, &format!("{name}=\"{file}?v={version}\""))
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn text(assets: &Assets, path: &str) -> String {
+        String::from_utf8(assets.get(path).unwrap().body.to_vec()).unwrap()
+    }
+
+    /// Une page est servie avec le script et le style de sa version : le
+    /// service worker d'une version précédente ne peut pas les confondre.
+    #[test]
+    fn page_et_fichiers_de_la_meme_version() {
+        let assets = Assets::new();
+        let index = text(&assets, "/");
+        let script = format!("src=\"app.js?v={}\"", assets.version);
+        let style = format!("href=\"app.css?v={}\"", assets.version);
+        assert!(index.contains(&script), "{index}");
+        assert!(index.contains(&style));
+        assert!(!index.contains("src=\"app.js\"") && !index.contains("href=\"app.css\""));
+        let setup = assets.versioned(SETUP);
+        assert!(setup.contains(&style) && !setup.contains("href=\"app.css\""));
+
+        // Le service worker garde ces mêmes adresses et ne lit que son cache.
+        let sw = text(&assets, "/sw.js");
+        assert!(sw.contains(&format!("\"app.js?v={}\"", assets.version)), "{sw}");
+        assert!(sw.contains(&format!("\"app.css?v={}\"", assets.version)));
+        assert!(sw.contains(&format!("adzero-control-{}", assets.version)));
+        assert!(
+            !sw.contains("caches.match("),
+            "le cache d'une autre version ne doit pas être consulté"
+        );
     }
 }

@@ -160,7 +160,10 @@ struct ContentView: View {
                     if let key = list.signingKeyId {
                         Text("Signée (clé \(key))").font(.footnote).foregroundColor(.secondary)
                     }
-                    if let error = list.lastError {
+                    if list.rolledBack {
+                        Text("Retour arrière en vigueur : la version annulée n’est pas réinstallée (voulu).")
+                            .font(.footnote).foregroundColor(.secondary)
+                    } else if let error = list.lastError {
                         Text(error).font(.footnote).foregroundColor(.orange)
                     }
                     HStack {

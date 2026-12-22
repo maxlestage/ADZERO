@@ -29,6 +29,9 @@ const QUEUE: usize = 1024;
 /// Inactivité au bout de laquelle une connexion TCP cliente est fermée.
 const TCP_IDLE: Duration = Duration::from_secs(10);
 
+/// Délai d'attente d'une réponse amont par défaut.
+pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Configuration du serveur.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -53,7 +56,7 @@ impl Config {
         Config {
             listen,
             upstream,
-            timeout: Duration::from_secs(2),
+            timeout: DEFAULT_TIMEOUT,
             workers: 16,
             max_tcp: 64,
             clients: crate::discovery::ClientLog::default(),
@@ -271,19 +274,41 @@ fn tcp_listener(shared: &Arc<Shared>, listener: &TcpListener) {
             }
             Err(_) => continue,
         };
-        if active.fetch_add(1, Ordering::SeqCst) >= shared.config.max_tcp {
-            active.fetch_sub(1, Ordering::SeqCst);
+        let Some(slot) = Slot::acquire(&active, shared.config.max_tcp) else {
             continue; // connexion refusée : le client réessaiera
-        }
-        let (shared, active) = (shared.clone(), active.clone());
+        };
+        let shared = shared.clone();
         let spawned = spawn("adzero-dns-tcp-conn".to_owned(), move || {
+            let _slot = slot;
             let _ = tcp_connection(&shared, stream, client.ip());
-            active.fetch_sub(1, Ordering::SeqCst);
         });
         if spawned.is_err() {
-            // Le fil n'a pas démarré : la connexion est abandonnée, le compteur reste juste.
+            // Le fil n'a pas démarré : la connexion est abandonnée, et la
+            // place rendue avec la fermeture détruite sans avoir tourné.
             thread::sleep(POLL);
         }
+    }
+}
+
+/// Une place parmi les connexions TCP simultanées, rendue quand elle est
+/// détruite : à la fin de la connexion, si son fil panique, ou si le fil n'a
+/// jamais démarré (sa fermeture est alors détruite sans avoir tourné).
+struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    /// Une place, s'il en reste une sur `max`.
+    fn acquire(active: &Arc<AtomicUsize>, max: usize) -> Option<Slot> {
+        if active.fetch_add(1, Ordering::SeqCst) >= max {
+            active.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Slot(active.clone()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -374,4 +399,37 @@ fn bind_pair(listen: SocketAddr) -> io::Result<(UdpSocket, TcpListener)> {
         }
     }
     Err(last.unwrap_or_else(|| io::Error::from(io::ErrorKind::AddrInUse)))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn places_tcp_rendues_meme_sans_fil() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let first = Slot::acquire(&active, 2).unwrap();
+        let second = Slot::acquire(&active, 2).unwrap();
+        assert!(Slot::acquire(&active, 2).is_none(), "plus de place");
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+
+        // Le fil n'a pas pu démarrer : sa fermeture est détruite sans avoir
+        // tourné, la place est rendue.
+        let never_run = move || {
+            let _slot = first;
+        };
+        drop(never_run);
+        assert_eq!(active.load(Ordering::SeqCst), 1);
+
+        // Une connexion qui panique rend aussi sa place.
+        let panicked = thread::spawn(move || {
+            let _slot = second;
+            panic!("connexion interrompue");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert!(Slot::acquire(&active, 2).is_some());
+    }
 }

@@ -10,7 +10,13 @@
 //!   telle quelle ([`Filter::evaluate`]).
 //! - L'enregistrement des détections ne ralentit jamais une réponse : si la
 //!   file est pleine, la détection est perdue, pas la requête.
-//! - Une liste devenue illisible garde sa version précédente.
+//! - Une liste devenue illisible garde sa version précédente, et les autres
+//!   aussi : aucune mise à jour de liste n'entre en service tant qu'elle
+//!   reste illisible. Sa lecture est réessayée à chaque changement d'un
+//!   fichier, et sinon au plus une fois par minute ; dès qu'elle réussit,
+//!   les mises à jour en attente entrent en service. Une liste dont le
+//!   fichier a été supprimé ne bloque pas les mises à jour des autres : elle
+//!   est retirée au rechargement suivant.
 //! - Si le résolveur amont ne répond pas, le client reçoit SERVFAIL et
 //!   réessaie (au besoin sur son DNS secondaire).
 //!

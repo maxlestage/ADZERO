@@ -79,8 +79,9 @@ adresse de la passerelle).
 
 Si la box distribue aussi un DNS en IPv6, certains appareils peuvent
 l'utiliser et contourner la passerelle : le diagnostic le laisse voir
-(peu d'appareils vus). Désactiver dans la box l'annonce de son propre DNS
-IPv6, si elle le permet.
+(peu d'appareils vus), si la découverte des appareils est active.
+Désactiver dans la box l'annonce de son propre DNS IPv6, si elle le
+permet.
 
 ## Vérifier que tout marche
 
@@ -90,7 +91,16 @@ sudo -u adzero adzero doctor
 
 Le diagnostic dit ce qui va (✓), ce qui est à surveiller (!) et ce qui ne
 va pas (✗), avec à chaque fois quoi faire. Le centre de contrôle montre le
-même diagnostic (Réglages → Diagnostic).
+même diagnostic (Réglages → Diagnostic). Avec `ADZERO_DISCOVERY=0`
+(découverte des appareils coupée), il ne peut pas vérifier que les
+appareils de la maison passent bien par la passerelle.
+
+Dans `/etc/adzero/adzero.env`, laisser en commentaire (`#`) un réglage
+qu'on ne veut pas changer. Une ligne sans valeur ne vaut « par défaut »
+que pour `ADZERO_CATALOG`, `ADZERO_DISCOVERY`, `ADZERO_AUTO_UPGRADE`,
+`ADZERO_UPGRADE_URL` et `ADZERO_UPGRADE_KEY` ; pour les autres
+(`ADZERO_LISTEN=`, `ADZERO_UPDATE_HOURS=`...), elle empêche le service de
+démarrer ([détail](mises-a-jour.md)).
 
 ```sh
 sudo -u adzero adzero device discovered    # les appareils qui utilisent la passerelle
@@ -103,6 +113,22 @@ Une application web servie par la passerelle, chiffrée (HTTPS), pour tout
 gérer depuis son téléphone : protection, pause, appareils, listes,
 déblocage d'un site, diagnostic. Installation : voir
 [la passerelle](../apps/gateway/README.md), « Centre de contrôle ».
+
+Le profil installé sur l'iPhone fait confiance à l'autorité de la
+passerelle, limitée aux adresses du réseau local. Si le centre de contrôle
+a été activé avant ADZERO 0.14.0, son autorité n'a pas les protections
+ajoutées depuis (autorité réservée aux serveurs : elle ne peut signer ni
+courriel ni logiciel). Pour les lui donner :
+
+1. sur la passerelle : `sudo rm -r /var/lib/adzero/control/` puis
+   `sudo systemctl restart adzero` ;
+2. sur chaque appareil : **supprimer d'abord l'ancien profil ADZERO**
+   (Réglages → Général → VPN et gestion de l'appareil), sinon il reste
+   approuvé à côté du nouveau ;
+3. installer le nouveau profil, puis réactiver la confiance (Réglages →
+   Général → Informations → Réglages des certificats).
+
+Les appairages sont gardés ([détail](api.md#sécurité)).
 
 ## Les applications iPhone, iPad et Android
 
@@ -123,12 +149,20 @@ Une liste peut parfois bloquer un serveur utile (un « faux positif »).
   (ou `adzero pause 15`).
 - **Exclure un appareil** du filtrage (une console, un téléviseur
   capricieux) : Appareils → déclarer l'appareil, puis décocher « Filtrer ».
-- **Retirer une liste** : `adzero lists disable <nom>` (une liste retirée
-  du catalogue n'est jamais remise d'office).
+- **Revenir à la version précédente d'une liste** qui vient de changer :
+  `sudo -u adzero adzero lists rollback <nom>`. La version écartée n'est
+  pas réinstallée tant que la liste la publie ; la suivante le sera
+  normalement. En attendant, `adzero lists list` et le diagnostic
+  indiquent « retour arrière en vigueur » : c'est voulu, rien à réparer.
+- **Retirer une liste** : `sudo -u adzero adzero lists disable <nom>`, puis
+  `sudo systemctl restart adzero` (une liste activée ou désactivée n'est
+  prise en compte qu'au redémarrage). Une liste du catalogue retirée n'est
+  jamais remise d'office.
 
 ## Ce qu'ADZERO garde
 
-Sur la passerelle seulement, jamais ailleurs :
+Sur la passerelle (ou, pour l'application, sur le téléphone), jamais
+ailleurs :
 
 - les publicités et traqueurs **bloqués** (nom du serveur, heure, appareil),
   pour pouvoir corriger un faux positif ; effacés au bout de 30 jours
@@ -137,13 +171,15 @@ Sur la passerelle seulement, jamais ailleurs :
   nom donné par la box ; jamais ce qu'ils consultent ;
 - des statistiques agrégées (nombre de publicités bloquées).
 
-Rien de ce que vous regardez n'est enregistré, et rien n'est envoyé.
+Rien de ce que vous regardez n'est enregistré, et rien n'est envoyé. Sur
+le téléphone, ces données sont exclues de la sauvegarde dans le nuage
+(Google sur Android, iCloud sur iPhone et iPad).
 
 ## Désinstaller
 
 ```sh
 sudo apt remove adzero     # garde la configuration et les statistiques
-sudo apt purge adzero      # efface tout
+sudo apt purge adzero      # efface tout, activation du service comprise
 ```
 
 Puis remettre dans la box le DNS d'origine (la box elle-même).

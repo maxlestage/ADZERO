@@ -12,7 +12,8 @@
 //!   règle Adblock avec options (`$third-party`...) ou un chemin ne bloque
 //!   qu'une partie du trafic d'un domaine : la transformer en blocage DNS du
 //!   domaine entier pourrait couper un service légitime. Elle est donc
-//!   ignorée et signalée.
+//!   ignorée et signalée, comme une règle cosmétique ou de script
+//!   (`##`, `#$#`, `#%#`, `$$`...), qui ne vise qu'un élément de page.
 //! - **Une règle trop large est refusée.** Un domaine d'un seul label (`com`)
 //!   bloquerait tout un domaine de premier niveau.
 //!

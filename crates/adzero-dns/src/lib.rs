@@ -51,6 +51,18 @@ const FLAG_TC: u16 = 0x0200;
 const FLAG_RD: u16 = 0x0100;
 const FLAG_RA: u16 = 0x0080;
 const FLAG_CD: u16 = 0x0010;
+const RCODE_MASK: u16 = 0x000F;
+
+/// Une requête de mise à jour dynamique (opcode UPDATE, RFC 2136).
+fn is_update(query: &[u8]) -> bool {
+    query.len() >= HEADER_LEN && (u16_at(query, 2) & OPCODE_MASK) >> 11 == 5
+}
+
+/// Les erreurs après lesquelles un client réessaie ou change de résolveur :
+/// FORMERR (1), SERVFAIL (2), NOTIMP (4), REFUSED (5).
+fn is_retry_error(flags: u16) -> bool {
+    matches!(flags & RCODE_MASK, 1 | 2 | 4 | 5)
+}
 const RCODE_SERVFAIL: u16 = 2;
 
 /// Pourquoi une requête n'a pas été lue.
@@ -120,6 +132,16 @@ pub fn parse_query(packet: &[u8]) -> Result<Query<'_>, ParseError> {
     if packet.len() < end + 4 {
         return Err(ParseError::Truncated);
     }
+    // `Domain::parse` retire les espaces autour du texte : un label fait
+    // d'espacements (`ads.example.com.<TAB>`) y deviendrait un autre nom que
+    // celui demandé. Tout caractère hors d'un nom d'hôte est donc refusé ici,
+    // avant toute normalisation.
+    if let Some(c) = name
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+    {
+        return Err(ParseError::Name(DomainError::Character(c)));
+    }
     let name = Domain::parse(&name)?;
     Ok(Query {
         id,
@@ -129,6 +151,30 @@ pub fn parse_query(packet: &[u8]) -> Result<Query<'_>, ParseError> {
         flags,
         question: &packet[HEADER_LEN..end + 4],
     })
+}
+
+/// La section question brute de `packet` (nom, type et classe), dès qu'elle
+/// peut être délimitée : une seule question annoncée, nom non compressé et
+/// complet. Le nom n'a pas besoin d'être un nom d'hôte valide : une requête
+/// transmise sans avoir été comprise (racine, adresse IP, `*`...) a quand
+/// même une question à reprendre dans une réponse.
+fn raw_question(packet: &[u8]) -> Option<&[u8]> {
+    if packet.len() < HEADER_LEN || u16_at(packet, 4) != 1 {
+        return None;
+    }
+    let mut pos = HEADER_LEN;
+    loop {
+        let len = usize::from(*packet.get(pos)?);
+        pos += 1;
+        if len == 0 {
+            break;
+        }
+        if len & 0xC0 != 0 {
+            return None;
+        }
+        pos += len;
+    }
+    packet.get(HEADER_LEN..pos.checked_add(4)?)
 }
 
 /// Lit un nom non compressé à partir de `start` ; renvoie le nom en texte et
@@ -191,10 +237,7 @@ pub fn servfail(packet: &[u8]) -> Option<Vec<u8>> {
     let flags = u16_at(packet, 2);
     let reply_flags = FLAG_QR | (flags & (OPCODE_MASK | FLAG_RD | FLAG_CD)) | FLAG_RA | RCODE_SERVFAIL;
     let mut out = Vec::with_capacity(packet.len());
-    let question = match parse_query(packet) {
-        Ok(query) => query.question,
-        Err(_) => &[],
-    };
+    let question = raw_question(packet).unwrap_or(&[]);
     header(&mut out, u16_at(packet, 0), reply_flags, 0);
     if question.is_empty() {
         out[4..6].copy_from_slice(&0u16.to_be_bytes());
@@ -211,7 +254,7 @@ pub fn truncated(query: &[u8], response: &[u8]) -> Option<Vec<u8>> {
     if response.len() < HEADER_LEN {
         return None;
     }
-    let question = parse_query(query).map(|q| q.question).unwrap_or(&[]);
+    let question = raw_question(query).unwrap_or(&[]);
     let mut out = Vec::with_capacity(HEADER_LEN + question.len());
     header(&mut out, u16_at(response, 0), u16_at(response, 2) | FLAG_TC, 0);
     if question.is_empty() {
@@ -222,20 +265,50 @@ pub fn truncated(query: &[u8], response: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Vrai si `response` répond à la requête `query` : même identifiant, drapeau
-/// de réponse, et même question (casse ignorée).
+/// de réponse, et même question (casse ignorée sur le nom seulement), même
+/// quand le nom demandé n'est pas un nom d'hôte valide.
+///
+/// Une réponse d'erreur sans question (FORMERR, SERVFAIL, NOTIMP ou REFUSED,
+/// que certains serveurs renvoient sans recopier la question) répond aussi à
+/// la requête : elle ne porte aucun nom, et sur ces erreurs le client
+/// réessaie ou passe à un autre résolveur. Toute autre réponse sans question
+/// est refusée : NOERROR, et NXDOMAIN, qui est une réponse définitive (mise
+/// en cache) et pourrait sinon répondre à tort à la question d'un autre
+/// client. Seule exception : la réponse à une mise à jour dynamique (opcode
+/// UPDATE, RFC 2136 § 3.8), dont la section zone peut être vide quel que soit
+/// le code de retour ; elle doit porter le même opcode.
 pub fn is_response_to(response: &[u8], query: &[u8]) -> bool {
     if response.len() < HEADER_LEN || query.len() < HEADER_LEN {
         return false;
     }
-    if u16_at(response, 0) != u16_at(query, 0) || u16_at(response, 2) & FLAG_QR == 0 {
+    let flags = u16_at(response, 2);
+    if u16_at(response, 0) != u16_at(query, 0) || flags & FLAG_QR == 0 {
         return false;
     }
-    match parse_query(query) {
-        Ok(q) => response
-            .get(HEADER_LEN..HEADER_LEN + q.question.len())
-            .is_some_and(|r| r.eq_ignore_ascii_case(q.question)),
-        // Requête transmise sans avoir été comprise : l'identifiant suffit.
-        Err(_) => true,
+    match raw_question(query) {
+        // Réponse à une mise à jour dynamique (RFC 2136, § 3.8) : sa section
+        // zone peut être vide, quel que soit le code de retour.
+        Some(_) if u16_at(response, 4) == 0 && is_update(query) => {
+            flags & OPCODE_MASK == u16_at(query, 2) & OPCODE_MASK
+        }
+        Some(_) if u16_at(response, 4) == 0 => is_retry_error(flags),
+        Some(question) => {
+            let (name, type_class) = question.split_at(question.len() - 4);
+            u16_at(response, 4) == 1
+                && response
+                    .get(HEADER_LEN..HEADER_LEN + question.len())
+                    .is_some_and(|r| {
+                        let (r_name, r_type_class) = r.split_at(name.len());
+                        r_name.eq_ignore_ascii_case(name) && r_type_class == type_class
+                    })
+        }
+        // Question impossible à délimiter : l'identifiant suffit, avec le même
+        // nombre de questions ou aucune (réponse d'erreur sans question, comme
+        // celle de [`servfail`]).
+        None => {
+            let count = u16_at(response, 4);
+            count == 0 || count == u16_at(query, 4)
+        }
     }
 }
 
@@ -351,13 +424,179 @@ mod tests {
         let packet = build_query(42, "x.example.com", qtype::A);
         let r = servfail(&packet).unwrap_or_default();
         assert!(is_response_to(&r, &packet));
-        assert_eq!(u16_at(&r, 2) & 0x000F, RCODE_SERVFAIL);
+        assert_eq!(u16_at(&r, 2) & RCODE_MASK, RCODE_SERVFAIL);
         assert_eq!(r.len(), packet.len());
         // Requête illisible : en-tête seul, sans question.
         let r = servfail(&[0, 9, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0xFF]).unwrap_or_default();
         assert_eq!(r.len(), HEADER_LEN);
         assert_eq!(u16_at(&r, 4), 0);
         assert_eq!(servfail(&[1, 2]), None);
+    }
+
+    /// Une requête A dont le nom est fait des labels bruts `labels`.
+    fn raw_query(id: u16, labels: &[&[u8]]) -> Vec<u8> {
+        let mut out = build_query(id, "", qtype::A);
+        out.truncate(HEADER_LEN);
+        for label in labels {
+            out.push(label.len() as u8);
+            out.extend_from_slice(label);
+        }
+        out.push(0);
+        out.extend_from_slice(&qtype::A.to_be_bytes());
+        out.extend_from_slice(&CLASS_IN.to_be_bytes());
+        out
+    }
+
+    #[test]
+    fn espacement_dans_un_label_refuse() {
+        // Non-régression : `Domain::parse` retire les espaces autour du texte ;
+        // le nom lu doit rester celui demandé, sinon la requête est transmise.
+        let cases: [(&[&[u8]], char); 4] = [
+            (&[b"ads", b"example", b"com", b"\t"], '\t'),
+            (&[b" ads", b"example", b"com"], ' '),
+            (&[b"ads", b"example", b"com", b"\r\n"], '\r'),
+            (&[b"ads", b"exa mple", b"com"], ' '),
+        ];
+        for (labels, c) in cases {
+            assert_eq!(
+                parse_query(&raw_query(3, labels)),
+                Err(ParseError::Name(DomainError::Character(c))),
+                "{labels:?}"
+            );
+        }
+        assert_eq!(
+            parse(&raw_query(3, &[b"Ads", b"example", b"com"])).name.as_str(),
+            "ads.example.com"
+        );
+    }
+
+    #[test]
+    fn question_reprise_meme_si_le_nom_est_refuse() {
+        // Non-régression : une requête bien formée en DNS mais refusée par
+        // `Domain` (racine, adresse IP, `*`, label en « - ») garde sa question
+        // dans SERVFAIL et dans la réponse tronquée, sinon les résolveurs
+        // clients (glibc, bionic) ignorent la réponse.
+        for (name, qt) in [
+            ("", 2),
+            ("192.168.1.1", qtype::A),
+            ("*.example.com", qtype::A),
+            ("-a.example.com", qtype::A),
+        ] {
+            let packet = build_query(5, name, qt);
+            assert!(parse_query(&packet).is_err(), "{name}");
+            let r = servfail(&packet).unwrap();
+            assert_eq!(u16_at(&r, 4), 1, "{name}");
+            assert_eq!(r.len(), packet.len(), "{name}");
+            assert_eq!(&r[HEADER_LEN..], &packet[HEADER_LEN..], "{name}");
+            assert!(is_response_to(&r, &packet), "{name}");
+            let mut full = packet.clone();
+            full[2] |= 0x80;
+            let small = truncated(&packet, &full).unwrap();
+            assert_eq!(u16_at(&small, 4), 1, "{name}");
+            assert_eq!(small.len(), packet.len(), "{name}");
+            assert!(is_response_to(&small, &packet), "{name}");
+        }
+    }
+
+    #[test]
+    fn reponse_tardive_a_une_autre_question_refusee() {
+        // Non-régression : une réponse tardive à la requête d'un autre client,
+        // de même identifiant, ne répond pas à une requête refusée par `Domain`.
+        let secret = build_query(0x1234, "secret.example.com", qtype::A);
+        let late = blocked_response(&parse(&secret));
+        for name in ["10.0.0.1", "*.example.com", ""] {
+            let packet = build_query(0x1234, name, qtype::A);
+            assert!(!is_response_to(&late, &packet), "{name}");
+            let mut answer = packet.clone();
+            answer[2] |= 0x80;
+            assert!(is_response_to(&answer, &packet), "{name}");
+            let mut other_type = answer.clone();
+            let at = other_type.len() - 4;
+            other_type[at..at + 2].copy_from_slice(&qtype::AAAA.to_be_bytes());
+            assert!(!is_response_to(&other_type, &packet), "{name}");
+        }
+        // Le type n'est pas comparé sans la casse : 0x0041 (HTTPS) n'est pas
+        // 0x0061.
+        let https = build_query(6, "a.example.com", qtype::HTTPS);
+        let mut wrong = blocked_response(&parse(&https));
+        let at = wrong.len() - 3;
+        wrong[at] = 0x61;
+        assert!(!is_response_to(&wrong, &https));
+        // Question vraiment illisible : l'identifiant, et un nombre de
+        // questions identique ou nul.
+        let unreadable = [0, 9, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0xFF];
+        assert!(is_response_to(&servfail(&unreadable).unwrap(), &unreadable));
+        let mut late = late;
+        late[0..2].copy_from_slice(&[0, 9]);
+        assert!(!is_response_to(&late, &unreadable));
+    }
+
+    #[test]
+    fn erreur_sans_question_acceptee() {
+        // Non-régression : un FORMERR, NOTIMP ou REFUSED sans question répond
+        // à une requête dont la question est délimitable, même refusée par
+        // `Domain` (opcode UPDATE, racine, adresse IP, '*') ; une réponse
+        // NOERROR sans question, non.
+        let mut update = build_query(0x4321, "example.com", 6); // SOA
+        update[2] = (update[2] & 0x87) | (5 << 3); // opcode UPDATE
+        assert!(parse_query(&update).is_err());
+        let mut queries = vec![update];
+        for name in ["", "10.0.0.1", "*.example.com", "a.example.com"] {
+            queries.push(build_query(0x4321, name, qtype::A));
+        }
+        // Mise à jour dynamique : une réponse sans section zone est permise
+        // quel que soit le code (RFC 2136 § 3.8), avec le même opcode.
+        let update = &queries[0];
+        let reply = |rcode: u8, opcode: u8| {
+            let mut r = vec![0x43, 0x21, 0x80 | opcode, rcode];
+            r.extend_from_slice(&[0; 8]);
+            r
+        };
+        for rcode in [0, 3, 6, 7, 8, 9, 10] {
+            assert!(
+                is_response_to(&reply(rcode, 5 << 3), update),
+                "UPDATE, rcode {rcode}"
+            );
+            assert!(
+                !is_response_to(&reply(rcode, 0), update),
+                "autre opcode, rcode {rcode}"
+            );
+        }
+        for query in &queries[1..] {
+            let opcode = query[2] & 0x78;
+            let error = |rcode: u8| {
+                let mut r = vec![0x43, 0x21, 0x80 | opcode, rcode];
+                r.extend_from_slice(&[0; 8]);
+                r
+            };
+            for rcode in [1, 2, 4, 5] {
+                assert!(is_response_to(&error(rcode), query), "rcode {rcode}");
+                // Le drapeau RA (bit de poids fort du 4e octet) n'y change rien.
+                assert!(is_response_to(&error(0x80 | rcode), query));
+            }
+            assert!(!is_response_to(&error(0), query), "NOERROR sans question");
+            // NXDOMAIN est une réponse définitive : sans question, refusée.
+            assert!(!is_response_to(&error(3), query), "NXDOMAIN sans question");
+            for rcode in [6, 7, 8, 9, 10, 11, 15] {
+                assert!(
+                    !is_response_to(&error(rcode), query),
+                    "rcode {rcode} sans question"
+                );
+            }
+            assert!(!is_response_to(&error(0x80), query));
+            // Autre identifiant, ou pas une réponse : refusés.
+            let mut other_id = error(4);
+            other_id[1] = 0x22;
+            assert!(!is_response_to(&other_id, query));
+            let mut not_response = error(4);
+            not_response[2] &= 0x7F;
+            assert!(!is_response_to(&not_response, query));
+            // Une erreur qui porte une autre question reste refusée.
+            let mut other = build_query(0x4321, "secret.example.com", qtype::A);
+            other[2] |= 0x80;
+            other[3] = 5;
+            assert!(!is_response_to(&other, query));
+        }
     }
 
     #[test]

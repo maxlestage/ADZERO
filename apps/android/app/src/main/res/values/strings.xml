@@ -8,6 +8,7 @@
     <string name="state_inactive">Tunnel actif, aucune liste chargée : rien n’est bloqué.</string>
     <string name="engine_error">Le moteur n’a pas pu démarrer : %1$s</string>
     <string name="private_dns_warning">Le DNS privé est réglé sur un fournisseur précis : Android lui envoie les requêtes directement et ADZERO ne peut rien filtrer. Réglez le DNS privé sur « Automatique » ou « Désactivé » pour utiliser ADZERO.</string>
+    <string name="lockdown_warning">L’option « Bloquer les connexions sans VPN » est activée pour ADZERO. Or le VPN d’ADZERO ne fait passer que le DNS : avec cette option, Android coupe tout le reste du trafic des applications, et Internet ne fonctionne plus. Désactivez-la (Paramètres → Réseau → VPN → ADZERO) ; le VPN permanent seul suffit.</string>
     <string name="vpn_refused">Autorisation refusée : sans son VPN local, ADZERO ne peut rien bloquer. Rien n’a été modifié sur l’appareil.</string>
     <string name="vpn_hint">ADZERO crée son propre VPN, local à cet appareil : aucun abonnement, aucun compte, aucun serveur à configurer.</string>
     <string name="vpn_intro_title">Un VPN local, rien à installer</string>
@@ -30,6 +31,7 @@
     </plurals>
     <string name="list_disabled">désactivée</string>
     <string name="list_error">Dernière erreur : %1$s</string>
+    <string name="list_rolled_back">Retour arrière en vigueur : la version annulée n’est pas réinstallée (voulu).</string>
     <string name="list_signed">Signée (clé %1$s)</string>
     <string name="list_enable">Activer</string>
     <string name="list_disable">Désactiver</string>

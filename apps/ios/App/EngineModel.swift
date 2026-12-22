@@ -23,14 +23,19 @@ final class EngineModel: ObservableObject {
         refresh()
     }
 
-    /// L'application télécharge les listes elle-même : elle a plus de mémoire
-    /// que l'extension.
-    static let appMaxListBytes = 32 * 1024 * 1024
+    /// Le plafond des listes téléchargées par l'application : le même que
+    /// celui de l'extension. Une liste installée ici, dans le dossier commun,
+    /// est aussi chargée par l'extension, dont iOS limite la mémoire ; plus
+    /// grande, elle la ferait tuer, puis relancer et tuer encore.
+    static let appMaxListBytes = Tunnel.extensionMaxListBytes
 
     func refresh() {
         queue.async {
             guard let engine = self.open() else { return }
             do {
+                // Les listes que l'extension a téléchargées, ajoutées ou
+                // retirées depuis : l'état affiché est celui des fichiers.
+                _ = try? engine.maintain()
                 let snapshot = Snapshot(
                     status: try engine.status(),
                     lists: try engine.lists(),

@@ -36,15 +36,24 @@ lisibles, pas de chute brutale) et mise à jour chaque jour.
 
 - **Passerelle** : environ 386 000 domaines distincts ; 50 Mo de mémoire
   (53 Mo au plus fort), mesuré avec le binaire de production.
-- **Téléphone** : environ 100 000 domaines, sous la limite de mémoire de
-  la Network Extension d'iOS (de l'ordre de 50 Mo).
+- **Téléphone** : environ 100 000 domaines, choisis pour rester sous la
+  limite de mémoire de la Network Extension d'iOS (de l'ordre de 50 Mo) ;
+  à mesurer sur un appareil réel avant de rien promettre (voir
+  [ffi.md](ffi.md), « Mémoire »).
+
+Ces chiffres précèdent l'écart des règles de script et de filtrage HTML
+précédées d'un nom de domaine (`site.fr#$#...`, `site.fr#%#...`) : une
+liste régionale peut désormais compter quelques domaines de moins
+(`adzero rules lint` le montre).
 
 ## Ce qu'un filtre DNS ne peut pas faire
 
 Les listes régionales sont faites pour les navigateurs : la plupart de
 leurs règles cachent des emplacements dans la page (règles cosmétiques) ou
 visent un chemin précis. Un filtre DNS ne voit que le nom du serveur : il
-n'applique que leurs règles de domaine entier. C'est pourquoi une liste
+n'applique que leurs règles de domaine entier ; une règle cosmétique ou de
+script est écartée même quand elle commence par un nom de domaine
+([D5.5](decisions.md#d5-règles-de-sûreté-inscrites-dans-le-code)). C'est pourquoi une liste
 régionale n'apporte souvent que quelques dizaines de domaines, et pourquoi
 les listes mondiales faites pour le DNS (qui reprennent des sources
 régionales) font l'essentiel du travail.

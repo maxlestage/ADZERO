@@ -5,7 +5,7 @@ audiovisuelles : un moteur Rust commun, des adaptateurs minimaux pour iOS,
 iPadOS, tvOS, Android et Android TV, et une passerelle Linux facultative pour
 les téléviseurs.
 
-> **État : phases 3, 4, 5, 8 et 9 en cours, version 0.13.0.** Le moteur, les règles,
+> **État : phases 3, 4, 5, 8 et 9 en cours, version 0.14.0.** Le moteur, les règles,
 > le centre de compatibilité, le stockage local, la passerelle DNS
 > (`adzero serve`, service systemd), son API et son centre de contrôle HTTPS
 > fonctionnent ; les applications iOS/iPadOS et Android/Android TV sont
@@ -39,7 +39,7 @@ ADZERO CORE (Rust)           détection · classification · décision
         │
 NETWORK · VISION · RULES · SYNC
         │
-Apple TV · Android TV · iPhone · iPad · Smart TV (via la passerelle)
+Apple TV · Android TV · iPhone · iPad · Smart TV (via la passerelle, pas encore essayée)
 ```
 
 | Crate | Rôle |
@@ -93,12 +93,19 @@ adzero serve --upstream 192.168.1.1
 ```
 
 - Les listes téléchargées sont mises à jour au démarrage puis toutes les
-  24 heures (`--update-hours`). Une nouvelle version n'est installée que si
-  elle est saine ; sinon la version en service reste. `adzero lists rollback
-  NOM` remet la version précédente. Des fichiers locaux peuvent aussi être
-  donnés avec `--ads` et `--trackers`.
-- ADZERO ne fournit pas de liste : choisissez des listes publiques au format
-  hosts, domaines ou Adblock, en vérifiant leurs conditions d'utilisation.
+  24 heures (`--update-hours`) ; après un échec, nouvel essai 5 minutes
+  plus tard, puis à intervalle doublé. Une nouvelle version n'est installée
+  que si elle est saine ; sinon la version en service reste. `adzero lists
+  rollback NOM` remet la version précédente, et durablement : la version
+  annulée n'est pas réinstallée tant que la source la sert. Des fichiers
+  locaux peuvent aussi être donnés avec `--ads` et `--trackers`.
+- Au démarrage, les listes publiques recommandées
+  ([catalogue](documentation/listes.md) : publicités du monde entier et de
+  chaque région) sont ajoutées d'office si elles n'ont jamais été proposées ;
+  une liste retirée n'est jamais remise. `--catalog 0` (`ADZERO_CATALOG=0`)
+  pour s'en passer. Chacun peut ajouter les siennes (hosts, domaines ou
+  Adblock), en vérifiant leurs conditions d'utilisation. D'une liste Adblock,
+  seules les règles de domaine entier servent.
 
 - Écoute sur le port 53 (UDP et TCP) de toutes les interfaces ; `--listen`
   pour changer. Le port 53 demande les droits d'administration, ou
@@ -110,8 +117,11 @@ adzero serve --upstream 192.168.1.1
   passerelle s'arrête, Internet continue de fonctionner, sans filtrage.
 - Pour reconnaître un appareil (exclusion, historique) : réserver son
   adresse dans le routeur, puis `adzero device address Salon 192.168.1.20`.
-- Les listes, la liste blanche, les appareils et la pause sont relus toutes
-  les 5 secondes : pas besoin de redémarrer.
+- Les fichiers de liste modifiés (mise à jour, retour arrière), la liste
+  blanche, les appareils et la pause sont relus toutes les 5 secondes : pas
+  besoin de redémarrer. Une liste ajoutée, activée ou désactivée n'est
+  prise en compte qu'au redémarrage ; une liste supprimée quitte le filtre
+  au rechargement suivant des listes, ou au redémarrage.
 
 Installation comme service, par paquet Debian (`amd64`, `arm64`) ou depuis les
 sources : [apps/gateway](apps/gateway/README.md).

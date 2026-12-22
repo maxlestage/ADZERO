@@ -8,6 +8,17 @@
 //! `.local` ou `.home.arpa`. Même volée, sa clé ne permettrait pas d'usurper
 //! un site public auprès d'un appareil qui lui fait confiance.
 //!
+//! L'autorité ne sert qu'à l'authentification de serveurs TLS : son
+//! certificat porte l'usage étendu `serverAuth` seul (les vérificateurs
+//! d'Apple, de Windows, de Mozilla et d'OpenSSL l'appliquent à toute la
+//! chaîne), et sa contrainte de noms n'admet aucune adresse de courriel
+//! réelle (sous-arbre `rfc822Name` « invalid »). Sa clé ne permet donc pas
+//! non plus de signer un courriel (S/MIME) ou un logiciel. Une autorité créée
+//! par une version précédente d'ADZERO n'a pas ces deux protections : elle
+//! reste en service (les appareils qui lui font confiance la gardent) ; la
+//! recréer (effacer son dossier, puis réinstaller le profil sur chaque
+//! appareil) les lui donne.
+//!
 //! Le certificat du serveur est émis au démarrage pour l'adresse d'écoute
 //! (et `<nom de la machine>.local`), pour 90 jours ; il est renouvelé tout
 //! seul, en mémoire, après 60 jours. Sa clé n'est jamais écrite sur disque.
@@ -68,6 +79,10 @@ fn permitted() -> Vec<GeneralSubtree> {
         )),
         GeneralSubtree::DnsName("local".to_owned()),
         GeneralSubtree::DnsName("home.arpa".to_owned()),
+        // Aucune adresse de courriel réelle : le domaine `invalid` est
+        // réservé (RFC 2606). Sans ce sous-arbre, les adresses de courriel ne
+        // seraient pas contraintes du tout (RFC 5280, 4.2.1.10).
+        GeneralSubtree::Rfc822Name("invalid".to_owned()),
     ]
 }
 
@@ -124,6 +139,8 @@ impl Authority {
             KeyUsagePurpose::CrlSign,
             KeyUsagePurpose::DigitalSignature,
         ];
+        // Authentification de serveurs TLS seulement, pour toute la chaîne.
+        params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         params.name_constraints = Some(NameConstraints {
             permitted_subtrees: permitted(),
             excluded_subtrees: Vec::new(),
@@ -438,6 +455,66 @@ mod tests {
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
         assert_eq!(base64(b"M"), "TQ==");
+    }
+
+    /// Les octets DER de `needle` sont-ils dans `der` ?
+    fn has(der: &[u8], needle: &[u8]) -> bool {
+        der.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// L'autorité ne vaut que pour l'authentification de serveurs TLS : ni
+    /// courriel (S/MIME), ni signature de logiciel, même avec sa clé.
+    #[test]
+    fn autorite_reservee_aux_serveurs_tls() {
+        let dir = std::env::temp_dir().join(format!("adzero-certs-{}-eku", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let authority = Authority::load_or_create(&dir, 1_800_000_000).unwrap();
+        let der = authority.der();
+        // Usage étendu (2.5.29.37) : serverAuth (1.3.6.1.5.5.7.3.1) et rien d'autre.
+        assert!(has(der, &[0x06, 0x03, 0x55, 0x1d, 0x25]), "usage étendu absent");
+        assert!(has(
+            der,
+            &[
+                0x30, 0x0a, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01
+            ]
+        ));
+        for other in [3u8, 4, 2, 8] {
+            // codeSigning, emailProtection, clientAuth, timeStamping
+            assert!(!has(
+                der,
+                &[0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, other]
+            ));
+        }
+        // Contrainte de noms : sous-arbre rfc822Name ([1] IA5String) « invalid ».
+        assert!(
+            has(der, b"\x81\x07invalid"),
+            "adresses de courriel non contraintes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// La page d'installation décrit exactement la contrainte signée.
+    #[test]
+    fn page_d_installation_fidele_a_la_contrainte() {
+        let labels = [
+            "10.x.x.x",
+            "172.16 à 31.x.x",
+            "192.168.x.x",
+            "169.254.x.x",
+            "fc00::/7",
+            "fe80::/10",
+            ".local",
+            ".home.arpa",
+        ];
+        let addresses = permitted()
+            .iter()
+            .filter(|s| !matches!(s, GeneralSubtree::Rfc822Name(_)))
+            .count();
+        assert_eq!(addresses, labels.len(), "page d'installation à mettre à jour");
+        for label in labels {
+            assert!(crate::assets::SETUP.contains(label), "{label} absent de la page");
+        }
+        assert!(!crate::assets::SETUP.contains("fd00::/8"));
     }
 
     #[test]

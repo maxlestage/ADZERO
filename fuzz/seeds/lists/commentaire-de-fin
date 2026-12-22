@@ -1,0 +1,7 @@
+0.0.0.0 ads.example.com #@auteur
+0.0.0.0 ads2.example.com # pourquoi #?
+127.0.0.1 ads3.example.com	# voir #$# et #%#
+ads4.example.com # coût : 5 $$
+example.com#$#body { display: none; } # note
+example.com##.ad # note
+0.0.0.0 example.org#@#x # note

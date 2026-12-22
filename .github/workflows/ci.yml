@@ -1,8 +1,12 @@
 name: CI
 
 on:
+  # Les étiquettes v* ne lancent pas ce workflow seul : la publication
+  # (release.yml) l'appelle, et ne publie que si tout y passe.
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
@@ -81,30 +85,20 @@ jobs:
           done
       - name: lintian
         run: lintian --fail-on error target/deb/*.deb
-      # Paquets signés (minisign) avec la clé du secret ADZERO_SIGNING_KEY,
-      # vérifiés avec keys/adzero.pub. Sans secret (fork, avant la création
-      # de la clé) : la chaîne est essayée avec une clé jetable, et ces
-      # signatures-là ne sont pas publiées.
-      - name: Signature des paquets
-        env:
-          ADZERO_SIGNING_KEY: ${{ secrets.ADZERO_SIGNING_KEY }}
+      # Chaîne de signature essayée (minisign) avec une clé jetable, jamais
+      # avec la clé des publications : ce code n'est ni relu ni publié. Seul
+      # le workflow Publication signe, avec ADZERO_SIGNING_KEY, les paquets
+      # que ce workflow a essayés ; ces signatures-ci ne sont pas gardées.
+      - name: Signature des paquets (clé jetable)
         run: |
           bin=target/x86_64-unknown-linux-gnu/release/adzero
-          key="$RUNNER_TEMP/signature.key"
-          if [ -n "$ADZERO_SIGNING_KEY" ]; then
-            ( umask 077; printf '%s\n' "$ADZERO_SIGNING_KEY" > "$key" )
-            pub=keys/adzero.pub
-          else
-            "$bin" signature keygen "$RUNNER_TEMP/signature"
-            pub="$RUNNER_TEMP/signature.pub"
-          fi
+          "$bin" signature keygen "$RUNNER_TEMP/signature"
           for deb in target/deb/*.deb; do
-            "$bin" signature sign "$deb" --key "$key"
-            "$bin" signature verify "$deb" --public-key "$pub"
-            minisign -Vm "$deb" -p "$pub"
+            "$bin" signature sign "$deb" --key "$RUNNER_TEMP/signature.key"
+            "$bin" signature verify "$deb" --public-key "$RUNNER_TEMP/signature.pub"
+            minisign -Vm "$deb" -p "$RUNNER_TEMP/signature.pub"
           done
-          rm -f "$key"
-          [ -n "$ADZERO_SIGNING_KEY" ] || rm -f target/deb/*.minisig
+          rm -f "$RUNNER_TEMP/signature.key" target/deb/*.minisig
       - name: Installation et service sous systemd
         run: |
           set -x
@@ -117,7 +111,8 @@ jobs:
             ADZERO_ADS=/etc/adzero/ci-ads.txt ADZERO_API=127.0.0.1:8053 \
             ADZERO_CONTROL="$lan" | sudo tee -a /etc/adzero/adzero.env
           token=$(sudo -u adzero adzero api token)
-          sudo systemctl start adzero
+          # Activé comme le fait l'administrateur : la purge doit retirer ce lien.
+          sudo systemctl enable --now adzero
           sleep 3
           systemctl is-active adzero
           q() { python3 apps/gateway/ci/dns-query.py 127.0.0.1 5300 "$1"; }
@@ -149,13 +144,17 @@ jobs:
           sudo -u adzero adzero doctor || true
           # Mise à jour automatique : minuteur actif ; puis une version 99.0.0,
           # signée par une clé jetable et servie en local, est installée sans
-          # rien demander, après le refus d'un paquet falsifié.
+          # rien demander, après le refus d'un paquet falsifié. Son adzero.env
+          # diffère de celui, modifié par l'administrateur, de la passerelle :
+          # dpkg ne doit poser aucune question (entrée standard vide, comme
+          # sous adzero-upgrade.service), et la configuration est gardée.
           systemctl is-enabled adzero-upgrade.timer
           systemctl is-active adzero-upgrade.timer
           work="$RUNNER_TEMP/upgrade"
           mkdir -p "$work/www"
           dpkg-deb -R target/deb/adzero_*_amd64.deb "$work/pkg"
           sed -i 's/^Version: .*/Version: 99.0.0/' "$work/pkg/DEBIAN/control"
+          printf '\n# Nouveau réglage de la version 99.0.0.\n#ADZERO_NOUVEAU=1\n' >> "$work/pkg/etc/adzero/adzero.env"
           new="$work/www/adzero_99.0.0_amd64.deb"
           dpkg-deb --root-owner-group --build "$work/pkg" "$new"
           adzero signature keygen "$work/cle"
@@ -165,7 +164,7 @@ jobs:
           adzero signature sign "$work/www/latest.json" --key "$work/cle.key"
           (cd "$work/www" && exec python3 -m http.server 8099 --bind 127.0.0.1) >/dev/null 2>&1 &
           sleep 1
-          up() { sudo adzero upgrade --url http://127.0.0.1:8099/ --key "$work/cle.pub"; }
+          up() { sudo adzero upgrade --url http://127.0.0.1:8099/ --key "$work/cle.pub" </dev/null; }
           cp "$new" "$work/bon.deb"
           echo falsifié >> "$new"
           if up; then exit 1; fi
@@ -173,6 +172,9 @@ jobs:
           cp "$work/bon.deb" "$new"
           up
           [ "$(dpkg-query -W -f='${Version}' adzero)" = 99.0.0 ]
+          [ "$(dpkg-query -W -f='${Status}' adzero)" = "install ok installed" ]
+          grep -qx ADZERO_UPSTREAM=127.0.0.53 /etc/adzero/adzero.env
+          grep -q ADZERO_NOUVEAU /etc/adzero/adzero.env.dpkg-dist
           sleep 3
           systemctl is-active adzero
           systemd-analyze security adzero.service | tail -1
@@ -180,14 +182,31 @@ jobs:
           sudo journalctl -u adzero --no-pager | tee journal.txt
           grep -q "arrêté proprement" journal.txt
           sudo -u adzero adzero history | grep x.ads.example.com
+          # Retrait pendant une mise à jour lancée par le minuteur (ici bloquée
+          # sur un serveur qui ne répond pas) : elle est arrêtée, et ne
+          # réinstalle pas le paquet.
+          python3 -c 'import socket, time; s = socket.socket(); s.bind(("127.0.0.1", 8098)); s.listen(8); time.sleep(900)' &
+          sleep 1
+          printf '%s\n' ADZERO_UPGRADE_URL=http://127.0.0.1:8098/ "ADZERO_UPGRADE_KEY=$(grep '^RW' "$work/cle.pub")" \
+            | sudo tee -a /etc/adzero/adzero.env
+          sudo systemctl start --no-block adzero-upgrade.service
+          sleep 3
+          [ "$(systemctl show -p ActiveState --value adzero-upgrade.service)" = activating ]
+          sudo dpkg -r adzero
+          sleep 1
+          if pgrep -af '/usr/bin/adzero upgrade'; then exit 1; fi
+          [ "$(dpkg-query -W -f='${Status}' adzero)" = "deinstall ok config-files" ]
           sudo dpkg -P adzero
           [ ! -e /var/lib/adzero ]
+          # Activé par l'administrateur, le service ne démarre plus après une purge.
+          [ ! -L /etc/systemd/system/multi-user.target.wants/adzero.service ]
       - uses: actions/upload-artifact@v4
         with:
+          # Paquets essayés ci-dessus, non signés : le workflow Publication
+          # signe et publie exactement ceux-ci.
           name: adzero-deb
-          path: |
-            target/deb/*.deb
-            target/deb/*.minisig
+          path: target/deb/*.deb
+          if-no-files-found: error
 
   site:
     name: Site public (PWA, construction et essai dans Chromium)

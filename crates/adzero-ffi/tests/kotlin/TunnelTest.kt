@@ -63,6 +63,20 @@ fun tunnel(engine: Engine) {
     // Hors DNS : ignoré.
     check(engine.handlePacket(ipv4Udp(Tunnel.CLIENT_V4, 40000, Tunnel.DNS_V4, 123, ByteArray(48))) is PacketVerdict.Ignore, "NTP ignoré")
 
+    // DNS sur TCP (après une réponse tronquée) : refusé aussitôt par un RST,
+    // que l'adaptateur écrit comme toute réponse ; le client n'attend pas.
+    val syn = ipv4Udp(Tunnel.CLIENT_V4, 40001, Tunnel.DNS_V4, 53, ByteArray(12))
+    syn[9] = 6
+    syn[24] = 0
+    syn[25] = 0
+    syn[32] = 0x50
+    syn[33] = 0x02
+    val refused = engine.handlePacket(syn)
+    check(refused is PacketVerdict.Respond, "SYN vers le port DNS refusé : $refused")
+    val rst = (refused as PacketVerdict.Respond).packet
+    check(rst[9] == 6.toByte() && rst[33] == 0x14.toByte(), "RST+ACK")
+    check(u16(rst, 20) == 53 && u16(rst, 22) == 40001, "ports inversés")
+
     // Domaine ordinaire : transmis au résolveur du réseau, qui reçoit d'abord une
     // fausse réponse (autre identifiant, rejetée) puis la vraie.
     val resolver = DatagramSocket(InetSocketAddress(InetAddress.getLoopbackAddress(), 0))

@@ -23,7 +23,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `crates/adzero-update` | `update`, `rollback`, `validate`, `ListDir`, listes signées ; catalogue des listes recommandées (`catalog.toml`, `add_catalog`) ; `release` (mise à jour signée du logiciel) ; tests contre un serveur HTTP local |
 | `crates/adzero-security` | signatures minisign (Ed25519) : `PublicKey`, `SecretKey`, `verify` ; tests d'interopérabilité avec l'outil `minisign` ; guide dans `documentation/signatures.md` |
 | `crates/adzero-api` | `Api::handle` (sans réseau, testable) ; `http` (serveur HTTP/1.1 minimal, TLS rustls) ; `serve` (local) et `serve_control` (HTTPS, réseau local) ; `certs` (autorité limitée au réseau local, profil iOS) ; centre de contrôle dans `control/` (inclus dans le binaire) ; tests Rust et `tests/control-ui.js` (Playwright, vraie passerelle) ; référence dans `documentation/api.md` |
-| `crates/adzero-ffi` | `Engine` exporté par UniFFI ; tests Rust, Kotlin (`tests/run-kotlin.sh`) et Swift (`tests/run-swift.sh`) ; guide dans `documentation/ffi.md` |
+| `crates/adzero-ffi` | `Engine` exporté par UniFFI (refus RST du DNS sur TCP dans `tcp`) ; tests Rust, Kotlin (`tests/run-kotlin.sh`) et Swift (`tests/run-swift.sh`) ; guide dans `documentation/ffi.md` |
 | `crates/adzero-cli` | la commande `adzero` ; tests dans `tests/cli.rs` (vrai binaire) |
 | `apps/gateway` | service systemd, mise à jour automatique (`adzero-upgrade.timer`), configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI (mise à jour comprise) |
 | `apps/android` | application Android et Android TV (`VpnService` DNS seul, Gradle, sans AndroidX) ; aucune décision en Kotlin |
@@ -67,8 +67,10 @@ Tout ce que la CI exécute doit passer avant de terminer.
 - Pas de `unsafe` (interdit par les lints du workspace).
 - **Signatures.** Format minisign préhaché seulement ; une version signée
   plus tôt que celle en service est refusée. Aucune clé secrète dans le
-  dépôt (secret `ADZERO_SIGNING_KEY` de la CI) ; la clé de
-  `crates/adzero-security/tests/fixtures` ne sert qu'aux essais.
+  dépôt (secret `ADZERO_SIGNING_KEY`, lu par le seul workflow Publication,
+  qui ne signe que les paquets essayés par la CI ; la CI signe avec une clé
+  jetable) ; la clé de `crates/adzero-security/tests/fixtures` ne sert
+  qu'aux essais.
 - **Appareils du réseau.** On ne garde d'un client que son adresse (réseau
   local seulement), son nombre de requêtes, son adresse matérielle et le nom
   donné par le routeur : jamais ce qu'il demande. Journal borné en mémoire

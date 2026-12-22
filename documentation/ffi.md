@@ -34,13 +34,13 @@ val engine = Engine(EngineConfig(
 ))
 // Pour chaque paquet IP lu sur l'interface du VpnService :
 when (val verdict = engine.handlePacket(packet)) {
-    is PacketVerdict.Respond -> tun.write(verdict.packet)   // domaine bloqué
+    is PacketVerdict.Respond -> tun.write(verdict.packet)   // domaine bloqué, ou RST (DNS sur TCP)
     is PacketVerdict.Forward -> verdict.query.use { q ->
         // hors du fil de lecture ; reply() vérifie que la réponse correspond
         val answer = sendToResolver(q.payload())?.let { q.reply(it) } ?: q.servfail()
         answer?.let { tun.write(it) }
     }
-    PacketVerdict.Ignore -> {}                               // pas du DNS
+    PacketVerdict.Ignore -> {}                               // ni DNS sur UDP, ni TCP vers le port 53
 }
 // Toutes les 5 s environ, hors du fil réseau :
 engine.maintain()
@@ -56,15 +56,17 @@ case .forward: forward(packet)
 
 | Appel | Quand | Coût |
 |---|---|---|
-| `handlePacket` | chaque paquet IP du tunnel (IPv4 ou IPv6, UDP 53), depuis n'importe quel fil | quelques µs, sans entrée/sortie ni attente |
+| `handlePacket` | chaque paquet IP du tunnel (IPv4 ou IPv6, UDP 53), depuis n'importe quel fil | quelques µs, sans entrée/sortie ni attente ; un segment TCP vers le port 53 reçoit aussitôt un RST (`Respond`) : le DNS sur TCP n'est pas relayé, et le client qui redemande en TCP après une réponse tronquée échoue tout de suite au lieu d'attendre son délai |
 | `PendingQuery.reply` / `servfail` | réponse du résolveur, ou son absence | rejette une réponse qui ne correspond pas ; tronque (bit TC) au-delà de `tunnelMtu()` |
 | `handleDns` | chaque requête DNS nue (sans en-têtes IP), depuis n'importe quel fil | quelques µs, sans entrée/sortie ni attente |
-| `maintain` | toutes les quelques secondes | écrit les détections, relit la configuration |
+| `maintain` | toutes les quelques secondes | écrit les détections ; met l'ensemble des listes chargées en accord avec les sources actives de la base, y compris celles ajoutées, désactivées ou retirées par un autre moteur sur la même base (l'application iOS et son extension) ; relit les fichiers de liste modifiés, la liste blanche et la pause. Une liste illisible n'est pas une erreur : les règles précédentes restent en service, et la lecture est retentée dès qu'un fichier change, au plus tard 60 s après. Seule la base peut faire échouer `maintain` |
 | `flush` | à l'arrêt de l'extension ou du service | écrit ce qui reste |
-| `updateLists(fetcher)` | au plus une fois par jour, hors du fil réseau | télécharge par le `ListFetcher` de l'application |
+| `updateLists(fetcher)` | au plus une fois par jour, hors du fil réseau | télécharge par le `ListFetcher` de l'application, avec sa propre connexion à la base : les autres appels (état, pause, liste blanche, maintenance) ne l'attendent pas. Une seconde mise à jour, ou un `rollbackList`, demandé pendant ce temps est refusé aussitôt (`EngineError.Invalid`). Une liste retirée pendant son téléchargement ne reste pas : son fichier est effacé. Le moteur refuse une liste de plus de 32 Mio ; la durée et la taille de chaque téléchargement sont bornées par le `ListFetcher` (Android : 32 Mio et 5 min ; iOS : 8 Mio, la mémoire de l'extension étant limitée, et 2 min) |
+| `rollbackList(name)` | action de l'utilisateur | remet la version précédente ; la version annulée n'est pas réinstallée tant que la source la sert (résultat `ListUpdateResult.Rejected` des mises à jour suivantes), une autre version s'installe normalement |
+| `status()` | affichage | `protectionActive` est faux en pause, et aussi tant qu'aucune règle n'est chargée (rien n'est bloqué) |
 | `pause`, `allowDomain`, `reportFalsePositive`... | actions de l'utilisateur | prises en compte aussitôt |
 | `addCatalogLists()` | à l'ouverture du moteur | ajoute les listes recommandées pour les téléphones (monde et régions, environ 100 000 domaines) jamais proposées ; une liste retirée n'est pas remise ([listes](listes.md)) ; `catalogLists()` les décrit |
-| `setListPublicKey(name, key)` | une fois, pour une liste signée | chaque nouvelle version doit porter une signature minisign valide ([signatures](signatures.md)) ; `ListSourceInfo.signingKeyId` l'indique |
+| `setListPublicKey(name, key)` | une fois, pour une liste signée | chaque nouvelle version doit porter une signature minisign valide ([signatures](signatures.md)) ; `ListSourceInfo.signingKeyId` l'indique ; `ListSourceInfo.rolledBack` dit qu'un retour arrière est en vigueur (à montrer comme un choix, pas comme une erreur) |
 
 Le moteur ne télécharge rien lui-même : l'application fournit un
 `ListFetcher` (`HttpURLConnection`, `URLSession`), qui suit le proxy et les certificats du
@@ -84,7 +86,11 @@ Les erreurs arrivent en exception (`EngineException` en Kotlin,
 
 ## Mémoire
 
-Avec 200 000 domaines, le moteur occupe environ 33 Mo sur Linux. Une
-Network Extension iOS est limitée en mémoire par le système (de l'ordre de
-50 Mo) : sur iPhone et Apple TV, il faudra des listes plus courtes et une
-mesure sur l'appareil avant de promettre quoi que ce soit.
+Avec 200 000 domaines, le moteur occupe environ 33 Mo sur Linux. Pendant
+un rechargement des listes, deux jeux de règles coexistent (celui en
+service et le nouveau) ; l'ancien est libéré à la maintenance suivante.
+Une Network Extension iOS est limitée en mémoire par le système (de
+l'ordre de 50 Mo) : les téléphones prennent la version allégée du
+catalogue (environ 100 000 domaines), et l'application iOS n'installe
+aucune liste de plus de 8 Mio. Aucune mesure n'a encore été faite sur un
+appareil : rien n'est promis avant.

@@ -6,6 +6,15 @@ if [ -d /run/systemd/system ]; then
 fi
 if [ "$1" = purge ]; then
     deb-systemd-helper purge adzero.service adzero-upgrade.timer >/dev/null || true
+    # adzero.service est activé par l'administrateur (systemctl enable), pas
+    # par deb-systemd-helper, qui ne retire que ses propres liens : sans
+    # cela, une réinstallation démarrerait le service au prochain démarrage,
+    # avec une configuration neuve, sans résolveur amont.
+    for link in /etc/systemd/system/*.wants/adzero.service; do
+        if [ -L "$link" ]; then
+            rm -f "$link"
+        fi
+    done
 fi
 
 # La base (statistiques, appareils, listes) n'est effacée qu'à la purge.

@@ -15,10 +15,18 @@ quitte l'appareil vers un serveur d'ADZERO. iOS et iPadOS 15 ou plus récent.
   sur Android : une réponse n'est réinjectée que si elle répond bien à la
   requête, et tronquée (bit TC) si elle dépasse le MTU.
 - Résolveurs : ceux du réseau, lus avant d'installer le tunnel ; à chaque
-  changement de réseau (Wi-Fi, données mobiles), le tunnel s'efface un
-  instant pour relire ceux du nouveau réseau (le DNS passe alors sans
-  filtrage, jamais sans réseau). Aucun résolveur : le tunnel ne démarre pas.
+  changement de réseau (Wi-Fi, données mobiles, d'un Wi-Fi à un autre :
+  interfaces, passerelles, ou passage par « aucun réseau »), le tunnel
+  s'efface un instant pour relire ceux du nouveau réseau (le DNS passe alors
+  sans filtrage, jamais sans réseau). Aucun résolveur : le tunnel ne démarre
+  pas.
 - Résolveur muet : SERVFAIL, le système réessaie.
+- Le DNS sur TCP n'est pas relayé : une connexion TCP au port 53 de
+  l'adresse virtuelle est refusée aussitôt (RST). Après une réponse
+  tronquée, le système, qui redemande en TCP, échoue donc tout de suite au
+  lieu d'attendre ; ce nom-là ne se résout pas tant que le relais TCP
+  n'existe pas (cas rare : réponse trop grande pour le tunnel, environ
+  1 400 octets, ou déjà tronquée par le résolveur du réseau).
 - Protection permanente (« Toujours active ») : règle « à la demande » d'iOS.
 - Avant la demande d'iOS, l'écran explique que le VPN est celui d'ADZERO,
   local, sans abonnement ni serveur, et qu'iOS n'en accepte qu'un à la fois.
@@ -28,10 +36,22 @@ quitte l'appareil vers un serveur d'ADZERO. iOS et iPadOS 15 ou plus récent.
   rien de ce qui est regardé n'est enregistré.
 
 L'application et l'extension partagent la base du moteur (groupe
-d'applications) ; l'extension relit la configuration toutes les 5 secondes.
-Les listes sont revérifiées chaque jour par l'extension (8 Mio au plus :
-iOS limite sa mémoire), ou à la demande par l'application (32 Mio).
-Préférer des listes de moins de 100 000 domaines sur iPhone.
+d'applications). La base, son journal et le dossier des listes sont exclus
+de la sauvegarde iCloud ou de l'ordinateur (attribut reposé à chaque
+ouverture du moteur, car SQLite recrée son journal) : ils ne quittent pas
+l'appareil. L'extension relit la configuration toutes les 5 secondes,
+listes comprises : une liste ajoutée, désactivée ou retirée dans
+l'application est prise en compte dans ce délai. Les listes recommandées du
+catalogue sont ajoutées d'office (une liste retirée n'est jamais remise).
+Toutes sont revérifiées chaque jour par l'extension (horloge murale : la
+veille de l'appareil ne retarde pas la vérification), ou à la demande par
+l'application ; 8 Mio au plus par liste dans les deux cas, car toute liste
+installée est chargée par l'extension, dont iOS limite la mémoire.
+Préférer des listes de moins de 100 000 domaines sur iPhone. Chaque liste
+peut revenir à sa version précédente ; la version écartée n'est alors pas
+réinstallée tant que son éditeur la publie, la suivante l'est normalement.
+Tant qu'aucune règle n'est chargée, l'écran l'indique : rien n'est
+bloqué.
 
 ## Construire
 

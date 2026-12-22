@@ -3,9 +3,11 @@
 // et captures pour l'installation. Les fichiers produits sont versionnés ;
 // relancer après un changement du logo ou du site :
 //
-//   node design/render.js            (Playwright et Chromium requis)
+//   node design/render.js [dist]     (Playwright et Chromium requis)
 //
-// Les captures du site demandent qu'il soit construit : site/build.sh dist.
+// Les captures du site demandent qu'il soit construit : site/build.sh dist
+// (dist/ à la racine du dépôt par défaut, ou le dossier donné).
+// La carte de partage ne promet que ce que dit le site : appareils « en test ».
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -56,7 +58,7 @@ const card = (version) => `
       <div style="margin-top:28px;font-size:28px;color:#c9d8ea">
         Local · sans compte · aucune donnée de visionnage</div>
       <div style="margin-top:36px;display:inline-block;padding:8px 18px;border:2px solid #6f93bd;border-radius:999px;
-                  font-size:22px;color:#dbe7f5">iPhone · iPad · Android · Smart TV · version ${version}</div>
+                  font-size:22px;color:#dbe7f5">Passerelle locale · iPhone, iPad, Android en test · v${version}</div>
     </div>
     <div style="filter:drop-shadow(0 24px 48px rgba(0,0,0,.35))">${bareShield(300)}</div>
   </div>`;
@@ -100,7 +102,7 @@ async function shot(page, html, file, width, height, transparent = false) {
   }
 
   // Captures pour la fenêtre d'installation (site construit dans dist/).
-  const dist = path.join(root, 'dist');
+  const dist = path.resolve(process.argv[2] || path.join(root, 'dist'));
   if (fs.existsSync(path.join(dist, 'index.html'))) {
     const server = http.createServer((req, res) => {
       const file = path.join(dist, decodeURIComponent(req.url.split('?')[0]).replace(/\/$/, '/index.html'));
@@ -119,7 +121,7 @@ async function shot(page, html, file, width, height, transparent = false) {
     }
     server.close();
   } else {
-    console.log('dist/ absent : captures non refaites (site/build.sh dist)');
+    console.log(`${dist} sans index.html : captures non refaites (site/build.sh dist)`);
   }
   await browser.close();
   console.log('images produites');

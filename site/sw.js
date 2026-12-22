@@ -2,6 +2,9 @@
 // Les pages viennent du réseau d'abord (toujours à jour), du cache sinon ;
 // les fichiers statiques du cache d'abord. Le nom du cache change avec le
 // contenu du site (site/build.sh) : l'ancien est effacé à l'activation.
+// Les fichiers d'une nouvelle version sont pris sur le serveur, jamais dans le
+// cache HTTP du navigateur (GitHub Pages sert tout avec max-age=600) : sinon le
+// cache tout neuf recevrait l'ancien script et l'ancienne feuille de style.
 const CACHE = 'adzero-{{CACHE}}';
 const PRECACHE = [
   './',
@@ -17,7 +20,8 @@ const PRECACHE = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
+  event.waitUntil(caches.open(CACHE)
+    .then((cache) => cache.addAll(PRECACHE.map((url) => new Request(url, { cache: 'reload' })))));
 });
 
 self.addEventListener('activate', (event) => {
@@ -52,8 +56,10 @@ self.addEventListener('fetch', (event) => {
           // Servie depuis l'appareil : la page l'indique (navigator.onLine ne
           // suffit pas, il reste vrai quand seul le serveur est injoignable).
           event.waitUntil(tellOffline(event.resultingClientId));
+          // L'accueil n'est servi que pour sa propre adresse : sous une autre,
+          // ses liens relatifs ne mèneraient à rien. Sinon, la page de repli.
           return (await caches.match(request, { ignoreSearch: true }))
-            || (await caches.match('./'))
+            || (isHome(request.url) && await caches.match('./'))
             || caches.match('offline.html');
         }),
     );
@@ -61,7 +67,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((hit) => hit || fetch(request).then((response) => {
+    caches.match(request).then((hit) => hit || fetch(request, { cache: 'no-cache' }).then((response) => {
       if (response.ok && response.type === 'basic') {
         const copy = response.clone();
         caches.open(CACHE).then((cache) => cache.put(request, copy));
@@ -70,6 +76,13 @@ self.addEventListener('fetch', (event) => {
     })),
   );
 });
+
+// Adresse de l'accueil : ./, ./index.html, quels que soient les paramètres (?source=pwa).
+function isHome(url) {
+  const home = new URL('./', self.location.href).pathname;
+  const path = new URL(url).pathname;
+  return path === home || path === `${home}index.html`;
+}
 
 // La page n'existe qu'une fois la navigation engagée : on l'attend un peu.
 async function tellOffline(id) {

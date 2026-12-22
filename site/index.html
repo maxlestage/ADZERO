@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>ADZERO — moins de publicités, sans tricher</title>
-<meta name="description" content="ADZERO bloque les publicités et les traqueurs identifiables sur vos téléviseurs, téléphones et tablettes, localement, sans compte et sans collecter vos données.">
+<meta name="description" content="ADZERO bloque les publicités et les traqueurs identifiables sur votre réseau grâce à une passerelle locale, sans compte et sans collecter vos données. Applications iPhone, iPad et Android en test.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#e6edf5" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
@@ -41,7 +41,7 @@
 <meta property="og:locale" content="fr_FR">
 <meta property="og:url" content="{{SITE_URL}}/">
 <meta property="og:title" content="ADZERO — moins de publicités et de traqueurs, sans tricher">
-<meta property="og:description" content="Bloque les publicités et traqueurs identifiables sur iPhone, iPad, Android et Smart TV. Local, sans compte, aucune donnée de visionnage.">
+<meta property="og:description" content="Bloque les publicités et traqueurs identifiables sur votre réseau grâce à une passerelle locale ; applications iPhone, iPad et Android en test. Local, sans compte, aucune donnée de visionnage.">
 <meta property="og:image" content="{{SITE_URL}}/icons/og.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
@@ -49,7 +49,7 @@
 <meta property="og:image:alt" content="ADZERO : moins de publicités et de traqueurs, sans tricher. Local, sans compte, aucune donnée de visionnage.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="ADZERO — moins de publicités et de traqueurs, sans tricher">
-<meta name="twitter:description" content="Local, sans compte, aucune donnée de visionnage. iPhone, iPad, Android, Smart TV.">
+<meta name="twitter:description" content="Local, sans compte, aucune donnée de visionnage. Passerelle pour la maison ; applications iPhone, iPad et Android en test.">
 <meta name="twitter:image" content="{{SITE_URL}}/icons/og.png">
 <meta name="twitter:image:alt" content="ADZERO : moins de publicités et de traqueurs, sans tricher.">
 <link rel="stylesheet" href="style.css">
@@ -57,10 +57,10 @@
 </head>
 <body>
 <a class="skip" href="#contenu">Aller au contenu</a>
-<div class="banner" id="update" role="status" hidden>Une nouvelle version du site est prête.
-  <button type="button" class="button small" id="reload">Recharger</button></div>
-<div class="banner muted" id="offline" role="status" hidden>Hors ligne : vous consultez la version enregistrée.</div>
 <header class="top">
+  <div class="banner" id="update" role="status" hidden>Une nouvelle version du site est prête.
+    <button type="button" class="button small" id="reload">Recharger</button></div>
+  <div class="banner muted" id="offline" role="status" hidden>Hors ligne : vous consultez la version enregistrée.</div>
   <div class="wrap bar">
     <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"> ADZERO</a>
     <nav aria-label="Sections">
@@ -77,9 +77,10 @@
     <div class="wrap">
       <p class="badge">En développement · version {{VERSION}}</p>
       <h1>Moins de publicités et de traqueurs,<br>sans tricher.</h1>
-      <p class="lead">ADZERO bloque les publicités et les traqueurs identifiables sur vos
-        téléviseurs, téléphones et tablettes. Tout se passe chez vous&nbsp;: pas de compte,
-        pas de serveur ADZERO, aucune donnée de visionnage collectée.</p>
+      <p class="lead">ADZERO bloque les publicités et les traqueurs identifiables sur votre
+        réseau, grâce à une passerelle locale&nbsp;; les applications iPhone, iPad et Android
+        sont en test. Tout se passe chez vous&nbsp;: pas de compte, pas de serveur ADZERO,
+        aucune donnée de visionnage collectée.</p>
       <div class="actions">
         <button type="button" class="button primary" id="install" hidden>Installer l’application</button>
         <button type="button" class="button" id="share" hidden>Partager ADZERO</button>
@@ -104,19 +105,22 @@
       </li>
       <li>
         <h3>ADZERO la reconnaît</h3>
-        <p>Le moteur compare le nom demandé aux listes que vous avez choisies, en moins
-          d’une microseconde en moyenne. Les domaines essentiels au fonctionnement des
-          services ne sont jamais bloqués.</p>
+        <p>Le moteur compare le nom demandé aux listes de blocage, en moins d’une
+          microseconde en moyenne. Les domaines indispensables à la connexion elle-même
+          (détection de portail captif, test de connectivité, heure réseau) ne sont jamais
+          bloqués.</p>
       </li>
       <li>
         <h3>La publicité ne se charge pas</h3>
-        <p>Pour un domaine publicitaire ou un traqueur, ADZERO répond «&nbsp;introuvable&nbsp;».
+        <p>Pour un domaine publicitaire ou un traqueur, ADZERO répond par une adresse vide
+          (0.0.0.0)&nbsp;: la publicité ne peut pas se charger.
           Tout le reste passe normalement, par le résolveur de votre box ou de votre opérateur.</p>
       </li>
     </ol>
     <p class="note">Sur iPhone, iPad et Android, ADZERO crée son propre VPN, local à l’appareil&nbsp;:
       aucun abonnement, aucun serveur. Pour les téléviseurs qui ne peuvent rien installer, une
-      passerelle (Raspberry Pi, mini-PC) protège toute la maison.</p>
+      passerelle (Raspberry Pi, mini-PC) filtre le réseau de toute la maison&nbsp;; son effet sur
+      les téléviseurs reste à essayer.</p>
   </section>
 
   <section id="promesses" class="wrap">
@@ -152,7 +156,7 @@
         <thead><tr><th scope="col">Appareil</th><th scope="col">Comment</th><th scope="col">État</th></tr></thead>
         <tbody>
           <tr><th scope="row">Toute la maison (passerelle Linux)</th><td>Raspberry Pi, mini-PC ou NAS sous Debian, Ubuntu ou Raspberry Pi OS</td><td><span class="state ok">Fonctionne</span> paquets testés automatiquement</td></tr>
-          <tr><th scope="row">Smart TV (Samsung, LG…)</th><td>Par la passerelle&nbsp;: rien à installer sur le téléviseur</td><td><span class="state ok">Fonctionne</span> via la passerelle</td></tr>
+          <tr><th scope="row">Smart TV (Samsung, LG…)</th><td>Par la passerelle&nbsp;: rien à installer sur le téléviseur</td><td><span class="state test">En test</span> pas encore essayée sur un téléviseur</td></tr>
           <tr><th scope="row">iPhone et iPad</th><td>Application avec VPN local (extension réseau)</td><td><span class="state test">En test</span> priorité actuelle, pas encore essayée sur appareil</td></tr>
           <tr><th scope="row">Android et Android TV</th><td>Application avec VPN local</td><td><span class="state test">En test</span> pas encore essayée sur appareil</td></tr>
           <tr><th scope="row">Apple TV</th><td>Application</td><td><span class="state soon">À venir</span></td></tr>
@@ -170,7 +174,7 @@
       <li><strong>Pas de compte</strong> ni d’inscription.</li>
       <li><strong>Rien ne part chez ADZERO</strong>&nbsp;: il n’y a pas de serveur ADZERO.</li>
       <li><strong>Pas d’historique de visionnage</strong>&nbsp;: seuls les domaines effectivement bloqués sont gardés, sur l’appareil.</li>
-      <li><strong>Pas de sauvegarde dans le nuage</strong> des données de l’application.</li>
+      <li><strong>Pas de sauvegarde dans le nuage</strong>&nbsp;: sur Android, les données de l’application sont exclues de la sauvegarde Google&nbsp;; sur iPhone et iPad, sa base est exclue de la sauvegarde iCloud.</li>
       <li><strong>Ce site</strong> ne charge aucune ressource extérieure et ne contient ni traceur ni cookie ; il s’installe et se lit hors ligne.</li>
     </ul>
   </section>
@@ -194,19 +198,23 @@
     <details>
       <summary>Que se passe-t-il si un site ne fonctionne plus&nbsp;?</summary>
       <p>Signalez le blocage depuis l’application&nbsp;: le domaine est autorisé aussitôt. Vous
-        pouvez aussi mettre la protection en pause trente minutes. Les domaines essentiels aux
-        services ne sont jamais bloqués.</p>
+        pouvez aussi mettre la protection en pause trente minutes. Seuls les domaines
+        indispensables à la connexion elle-même (portail captif, test de connectivité, heure
+        réseau) sont protégés d’office&nbsp;: un autre domaine utile peut être bloqué par une
+        liste, d’où ce signalement.</p>
     </details>
     <details>
       <summary>D’où viennent les listes de blocage&nbsp;?</summary>
-      <p>Vous choisissez les vôtres, parmi les listes publiques au format hosts, domaines ou
-        Adblock. ADZERO les vérifie à chaque mise à jour et refuse une liste vide, tronquée ou
+      <p>Des listes publiques recommandées sont ajoutées d’office (une version allégée sur les
+        téléphones). Vous pouvez en retirer (une liste retirée n’est jamais remise) et en
+        ajouter d’autres, au format hosts, domaines ou Adblock. ADZERO les vérifie à chaque mise à jour et refuse une liste vide, tronquée ou
         qui n’en est pas une.</p>
     </details>
     <details>
       <summary>Est-ce que ça ralentit la connexion&nbsp;?</summary>
       <p>Non&nbsp;: une décision prend en moyenne une demi-microseconde avec 200&nbsp;000 domaines
-        bloqués, et la passerelle occupe environ 35&nbsp;Mo de mémoire.</p>
+        bloqués. Avec toutes les listes recommandées (environ 386&nbsp;000 domaines), la passerelle
+        occupe environ 50&nbsp;Mo de mémoire.</p>
     </details>
     <details>
       <summary>Quand pourrai-je l’installer&nbsp;?</summary>

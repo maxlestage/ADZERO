@@ -44,6 +44,16 @@ class HttpsListFetcherTest {
                     respond(out, "200 OK", mapOf("ETag" to "\"v1\""), list)
                 }
             "/grande" -> respond(out, "200 OK", emptyMap(), ByteArray(100 * 1024))
+            "/goutte" -> {
+                // Un octet de temps en temps : chaque lecture aboutit avant son délai.
+                out.write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 100\r\n\r\n".toByteArray())
+                out.flush()
+                repeat(100) {
+                    Thread.sleep(50)
+                    out.write('a'.code)
+                    out.flush()
+                }
+            }
             "/redirige" -> respond(out, "302 Found", mapOf("Location" to "/liste"), ByteArray(0))
             "/sortie" -> respond(out, "302 Found", mapOf("Location" to "http://exemple.invalid/liste"), ByteArray(0))
             else -> respond(out, "404 Not Found", emptyMap(), ByteArray(0))
@@ -93,6 +103,14 @@ class HttpsListFetcherTest {
     fun suitLesRedirectionsLocales() {
         val body = HttpsListFetcher("test").fetch(url("/redirige"), null) as FetchResult.Body
         assertArrayEquals(list, body.bytes)
+    }
+
+    @Test
+    fun borneDansLeTemps() {
+        val fetcher = HttpsListFetcher("test", timeoutMs = 1_000, totalTimeoutMs = 300)
+        val start = System.nanoTime()
+        assertTrue(failure { fetcher.fetch(url("/goutte"), null) }.contains("trop long"))
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 2_000)
     }
 
     @Test

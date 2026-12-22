@@ -1,6 +1,10 @@
 // ADZERO — service worker du centre de contrôle : l'interface s'ouvre même
 // quand la passerelle est injoignable. Les réponses de l'API ne sont jamais
 // mises en cache ici (elles portent le jeton de l'appareil).
+//
+// Une page et ses fichiers sont toujours de la même version : la page
+// demande `app.js?v=<version>` et `app.css?v=<version>`, et seul le cache de
+// ce service worker est consulté (jamais celui d'une autre version).
 "use strict";
 
 const CACHE = "adzero-control-{{CACHE}}";
@@ -38,20 +42,19 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       } catch {
-        return (await caches.match("./")) || Response.error();
+        return (await (await caches.open(CACHE)).match("./")) || Response.error();
       }
     })());
     return;
   }
-  // Fichiers : la copie d'abord, sinon le réseau (et on garde la copie).
+  // Fichiers : la copie de ce cache d'abord, sinon le réseau (et on garde
+  // la copie).
   event.respondWith((async () => {
-    const cached = await caches.match(request);
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(request);
     if (cached) return cached;
     const response = await fetch(request);
-    if (response.ok) {
-      const cache = await caches.open(CACHE);
-      await cache.put(request, response.clone());
-    }
+    if (response.ok) await cache.put(request, response.clone());
     return response;
   })());
 });

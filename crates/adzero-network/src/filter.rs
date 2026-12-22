@@ -155,9 +155,19 @@ impl FilterHandle {
         self.0.read().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
-    /// Remplace le filtre ; les requêtes en cours finissent avec l'ancien.
-    pub fn set(&self, filter: Filter) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(filter);
+    /// Remplace le filtre ; les requêtes en cours finissent avec l'ancien,
+    /// qui est rendu.
+    ///
+    /// Le verrou n'est tenu que le temps d'échanger deux pointeurs : libérer
+    /// un grand jeu de règles prend des dizaines de millisecondes, et les
+    /// réponses DNS ne doivent pas l'attendre. L'appelant garde l'ancien
+    /// filtre un moment (pour que la dernière référence ne soit pas lâchée
+    /// par un fil DNS), puis le libère hors du chemin des réponses.
+    #[must_use = "l'ancien filtre doit être libéré hors du chemin des réponses DNS"]
+    pub fn set(&self, filter: Filter) -> Arc<Filter> {
+        let filter = Arc::new(filter);
+        let mut current = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *current, filter)
     }
 }
 
@@ -264,7 +274,9 @@ mod tests {
         let handle = FilterHandle::default();
         let packet = build_query(1, "ads.example.com", qtype::A);
         assert_eq!(handle.get().evaluate(&packet, CLIENT, NOW), Evaluation::Forward);
-        handle.set(Filter::new(rules(), &[], None, Policy::DEFAULT));
+        let old = handle.set(Filter::new(rules(), &[], None, Policy::DEFAULT));
+        // L'ancien filtre est rendu, intact, pour être libéré hors du verrou.
+        assert_eq!(old.evaluate(&packet, CLIENT, NOW), Evaluation::Forward);
         assert!(matches!(
             handle.get().evaluate(&packet, CLIENT, NOW),
             Evaluation::Block { .. }

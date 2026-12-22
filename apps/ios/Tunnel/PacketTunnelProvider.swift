@@ -16,7 +16,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var engine: Engine?
     private var timers: [DispatchSourceTimer] = []
     private var monitor: NWPathMonitor?
-    private var networkSignature = ""
+    private var networkChange = NetworkChange()
+    private var reloading = false
     private var running = false
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
@@ -122,7 +123,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
         }
         let updates = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .background))
-        updates.schedule(deadline: .now() + 60, repeating: Tunnel.updateHours * 3600)
+        // Horloge murale : l'horloge monotone (`deadline`) s'arrête pendant la
+        // veille de l'appareil, et « chaque jour » deviendrait « chaque semaine ».
+        updates.schedule(wallDeadline: .now() + 60, repeating: Tunnel.updateHours * 3600)
         updates.setEventHandler { [weak self] in
             do {
                 for update in try engine.updateLists(fetcher: URLSessionListFetcher(maxBytes: Tunnel.extensionMaxListBytes)) {
@@ -137,20 +140,26 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         updates.resume()
     }
 
-    /// Changement de réseau (Wi-Fi, données mobiles) : les résolveurs changent.
-    /// On retire un instant les réglages du tunnel pour relire ceux du nouveau
-    /// réseau, puis on les remet. Pendant ce court moment, le DNS passe sans
-    /// filtrage, jamais sans réseau.
+    /// Changement de réseau (Wi-Fi, données mobiles, ou d'un Wi-Fi à un
+    /// autre) : les résolveurs changent. On retire un instant les réglages du
+    /// tunnel pour relire ceux du nouveau réseau, puis on les remet. Pendant ce
+    /// court moment, le DNS passe sans filtrage, jamais sans réseau.
     private func watchNetwork() {
         let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.other])
         monitor.pathUpdateHandler = { [weak self] path in
-            guard let self, path.status == .satisfied else { return }
-            let signature = path.availableInterfaces.map(\.name).joined(separator: ",")
-            let changed: Bool = self.control.sync {
-                defer { self.networkSignature = signature }
-                return !self.networkSignature.isEmpty && self.networkSignature != signature
+            guard let self else { return }
+            // Interfaces et passerelles ; un passage par « aucun réseau » compte
+            // aussi (d'un Wi-Fi à l'autre, l'interface reste « en0 »).
+            let interfaces = path.availableInterfaces.map(\.name).joined(separator: ",")
+            let gateways = path.gateways.map { "\($0)" }.joined(separator: ",")
+            let reload: Bool = self.control.sync {
+                let changed = self.networkChange.update(
+                    satisfied: path.status == .satisfied, signature: "\(interfaces)|\(gateways)")
+                // Pendant une relecture, ce que l'effacement des réglages du
+                // tunnel fait voir au moniteur n'en relance pas une autre.
+                return changed && !self.reloading
             }
-            if changed { self.reloadResolvers() }
+            if reload { self.reloadResolvers() }
         }
         control.sync { self.monitor = monitor }
         // Une file à part : le gestionnaire passe par `control`.
@@ -159,6 +168,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private func reloadResolvers() {
         guard isRunning else { return }
+        control.sync { reloading = true }
         reasserting = true
         setTunnelNetworkSettings(nil) { [weak self] _ in
             guard let self else { return }
@@ -167,10 +177,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 self.log.error("nouveau réseau sans résolveur : on garde les précédents")
             }
             self.setTunnelNetworkSettings(Self.settings()) { [weak self] error in
+                guard let self else { return }
                 if let error {
-                    self?.log.error("réglages du tunnel refusés : \(error.localizedDescription, privacy: .public)")
+                    self.log.error("réglages du tunnel refusés : \(error.localizedDescription, privacy: .public)")
                 }
-                self?.reasserting = false
+                self.reasserting = false
+                self.control.sync { self.reloading = false }
             }
         }
     }

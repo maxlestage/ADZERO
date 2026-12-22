@@ -29,6 +29,7 @@ pub mod certs;
 mod http;
 mod routes;
 
+use std::collections::HashSet;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,7 +39,7 @@ use std::thread::{self, JoinHandle};
 use adzero_compatibility::Matrix;
 use adzero_core::time::now;
 use adzero_storage::{Store, StoreError};
-use adzero_update::{Fetcher, HttpFetcher, ListDir};
+use adzero_update::{Fetched, Fetcher, HttpFetcher, ListDir};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -117,12 +118,41 @@ impl From<StoreError> for Response {
     }
 }
 
+/// Le téléchargeur des listes, partagé : il sert **hors** du verrou de
+/// l'API, pour qu'un serveur lent ne fige pas les autres requêtes.
+pub(crate) type SharedFetcher = Arc<dyn Fetcher + Send + Sync>;
+
+/// Un téléchargeur fourni par l'appelant ([`Api::with_fetcher`]), qui n'est
+/// pas forcément partageable entre fils : ses appels passent un à un.
+struct Serialized(Mutex<Box<dyn Fetcher + Send>>);
+
+impl Fetcher for Serialized {
+    fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fetch(url, etag)
+    }
+}
+
 /// Le traitement des requêtes.
 pub struct Api {
     pub(crate) store: Store,
     pub(crate) matrix: Matrix,
     pub(crate) lists: Option<ListDir>,
-    pub(crate) fetcher: Box<dyn Fetcher + Send>,
+    pub(crate) fetcher: SharedFetcher,
+    /// Les listes en cours de mise à jour (une seule mise à jour par liste).
+    pub(crate) updating: Arc<Mutex<HashSet<String>>>,
+}
+
+/// Une requête traitée en une fois, ou un téléchargement à faire sans tenir
+/// le verrou de l'API avant de terminer.
+pub(crate) enum Staged {
+    /// La réponse.
+    Done(Response),
+    /// Une mise à jour de liste : télécharger ([`routes::download`]), puis
+    /// terminer sous le verrou ([`routes::finish_list_update`]).
+    Download(routes::ListDownload),
 }
 
 impl Api {
@@ -140,13 +170,14 @@ impl Api {
             store,
             matrix,
             lists,
-            fetcher: Box::new(HttpFetcher::default()),
+            fetcher: Arc::new(HttpFetcher::default()),
+            updating: Arc::new(Mutex::new(HashSet::new())),
         })
     }
 
     /// Remplace le téléchargeur des listes (tests, miroir).
     pub fn with_fetcher(mut self, fetcher: Box<dyn Fetcher + Send>) -> Api {
-        self.fetcher = fetcher;
+        self.fetcher = Arc::new(Serialized(Mutex::new(fetcher)));
         self
     }
 
@@ -164,12 +195,32 @@ impl Api {
             ("POST", "/api/v1/pair") => return routes::pair(self, request.body, now),
             _ => {}
         }
-        let caller = match self.caller(request.authorization, now) {
-            Ok(Some(caller)) => caller,
-            Ok(None) => return Response::error(401, "jeton absent ou invalide"),
-            Err(response) => return response,
+        match self.authenticate(request, now) {
+            Ok(caller) => routes::route(self, request, now, caller),
+            Err(response) => response,
+        }
+    }
+
+    /// Comme [`Api::handle`], mais une mise à jour de liste s'arrête avant le
+    /// téléchargement : le serveur le fait sans tenir le verrou de l'API.
+    pub(crate) fn begin(&mut self, request: &Request<'_>, now: i64) -> Staged {
+        let Some(name) = routes::list_update_target(request) else {
+            return Staged::Done(self.handle(request, now));
         };
-        routes::route(self, request, now, caller)
+        let prepared = self
+            .authenticate(request, now)
+            .and_then(|_| routes::prepare_list_update(self, name, request.body));
+        match prepared {
+            Ok(download) => Staged::Download(download),
+            Err(response) => Staged::Done(response),
+        }
+    }
+
+    fn authenticate(&self, request: &Request<'_>, now: i64) -> Result<Caller, Response> {
+        match self.caller(request.authorization, now)? {
+            Some(caller) => Ok(caller),
+            None => Err(Response::error(401, "jeton absent ou invalide")),
+        }
     }
 
     fn caller(&self, authorization: Option<&str>, now: i64) -> Result<Option<Caller>, Response> {
@@ -414,7 +465,7 @@ pub fn serve_control_at(
     if !certs::is_local_network(published) {
         return Err(format!(
             "le centre de contrôle écoute sur une adresse privée du réseau local \
-             (192.168.x.x, 10.x.x.x, 172.16-31.x.x, fd00::/8...), pas {bind}"
+             (192.168.x.x, 10.x.x.x, 172.16-31.x.x, 169.254.x.x, fc00::/7, fe80::/10), pas {bind}"
         )
         .into());
     }
@@ -470,11 +521,28 @@ pub(crate) fn serve_request(
                 format!("l'API ne répond qu'en HTTPS : {origin}{path}"),
             ));
         }
-        let mut api = shared.api.lock().unwrap_or_else(PoisonError::into_inner);
-        let response = api.handle(&http::api_request(incoming, path, query), now());
+        let request = http::api_request(incoming, path, query);
+        let staged = shared
+            .api
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .begin(&request, now());
+        let response = match staged {
+            Staged::Done(response) => response,
+            Staged::Download(download) => {
+                // Le téléchargement (jusqu'à plusieurs minutes) se fait sans
+                // le verrou : les autres requêtes sont servies pendant ce temps.
+                let downloaded = routes::download(download);
+                let mut api = shared.api.lock().unwrap_or_else(PoisonError::into_inner);
+                routes::finish_list_update(&mut api, downloaded, now())
+            }
+        };
         return Outgoing::json(&response);
     }
     if !matches!(incoming.method.as_str(), "GET" | "HEAD") {
+        if scheme == Scheme::Setup {
+            return redirect(origin, &incoming.target);
+        }
         return Outgoing::json(&Response::error(
             405,
             "seules les lectures (GET) sont permises ici",
@@ -485,7 +553,9 @@ pub(crate) fn serve_request(
         let authority = tls.authority();
         let setup_page = matches!(path, "/setup" | "/installer") || (scheme == Scheme::Setup && path == "/");
         if setup_page {
-            let page = assets::SETUP
+            let page = shared
+                .assets
+                .versioned(assets::SETUP)
                 .replace("{{NAME}}", &html_escape(&authority.common_name()))
                 .replace("{{FINGERPRINT}}", &html_escape(&authority.fingerprint()))
                 .replace("{{URL}}", &html_escape(&format!("{origin}/")))
@@ -521,7 +591,7 @@ pub(crate) fn serve_request(
     }
     match shared.assets.get(path) {
         // En clair, seulement ce qu'il faut à la page d'installation.
-        Some(asset) if scheme == Scheme::Setup && (assets::Assets::is_html(asset) || path == "/sw.js") => {
+        Some(_) if scheme == Scheme::Setup && !SETUP_FILES.contains(&path) => {
             redirect(origin, &incoming.target)
         }
         Some(asset) => http::asset(asset, assets::Assets::is_html(asset).then_some(assets::CSP)),
@@ -534,6 +604,9 @@ pub(crate) fn serve_request(
         .header("Cache-Control", "no-store"),
     }
 }
+
+/// Les seuls fichiers servis en clair : ceux de la page d'installation.
+const SETUP_FILES: &[&str] = &["/app.css", "/icon.svg", "/icons/apple-touch-icon.png"];
 
 fn redirect(origin: &str, target: &str) -> http::Outgoing {
     http::Outgoing::new(308, "text/plain; charset=utf-8", b"HTTPS\n".to_vec())

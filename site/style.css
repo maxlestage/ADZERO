@@ -16,6 +16,8 @@
   --soon-soft: #eceff3;
   --no: #a1352c;
   --radius: 14px;
+  /* Encoche et barre d'état (iPhone, viewport-fit=cover) : comptée une seule fois, dans l'en-tête. */
+  --safe-top: env(safe-area-inset-top, 0px);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -38,7 +40,13 @@
   }
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+/* Les ancres s'arrêtent sous l'en-tête collant : sa hauteur réelle (encoche,
+   bandeaux sur une ou deux lignes) est tenue à jour par app.js dans
+   --header-height ; sans script, aucun bandeau n'apparaît et 60 px suffisent. */
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: calc(var(--header-height, calc(61px + var(--safe-top))) + 12px);
+}
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 body {
   margin: 0;
@@ -143,8 +151,14 @@ details p { margin: 0; padding: 0 20px 18px; color: var(--muted); }
 .foot p { margin: 4px 0; }
 .lost { padding: 96px 0; }
 
-/* Application installée : encoche et barre d'état (iPhone). */
-.top { padding-top: env(safe-area-inset-top); }
+/* Application installée : encoche et barre d'état (iPhone). L'en-tête réserve
+   la place une fois ; si un bandeau est affiché, c'est le premier bandeau
+   visible qui la prend (sa couleur passe sous la barre d'état), jamais les deux. */
+.top { padding-top: var(--safe-top); }
+@supports selector(:has(*)) {
+  .top:has(> .banner:not([hidden])) { padding-top: 0; }
+  .top > .banner:not([hidden]):not(.banner:not([hidden]) ~ .banner) { padding-top: calc(8px + var(--safe-top)); }
+}
 .wrap { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 .foot { padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
 
@@ -160,9 +174,10 @@ details p { margin: 0; padding: 0 20px 18px; color: var(--muted); }
 .button.primary { background: var(--brand); border-color: var(--brand); color: var(--bg); }
 .button.small { min-height: 32px; padding: 4px 12px; font-size: 14px; margin-left: 8px; }
 .hint { margin: -16px 0 28px; color: var(--muted); font-size: 15px; max-width: 46em; }
+/* Dans l'en-tête collant : un bandeau affiché le pousse au lieu de recouvrir la navigation. */
 .banner {
-  position: sticky; top: 0; z-index: 6; display: flex; align-items: center; justify-content: center;
-  flex-wrap: wrap; gap: 4px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px;
+  display: flex; align-items: center; justify-content: center;
+  flex-wrap: wrap; gap: 4px; padding: 8px 16px;
   background: var(--brand); color: var(--bg); font-size: 15px; text-align: center;
 }
 .banner.muted { background: var(--soon-soft); color: var(--text); }

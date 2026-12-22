@@ -237,6 +237,115 @@ fn autorite_limitee_au_reseau_local() {
     assert!(!authority.mobileconfig(None).contains("webClip"));
 }
 
+/// OpenSSL (celui de curl) accepte l'autorité pour un serveur du réseau
+/// local, mais refuse un certificat de courriel ou de signature de logiciel
+/// émis avec sa clé. Sauté si `openssl` n'est pas installé.
+#[test]
+fn autorite_reservee_aux_serveurs_tls_selon_openssl() {
+    use rcgen::{
+        CertificateParams, DnType, ExtendedKeyUsagePurpose, Issuer, KeyPair, KeyUsagePurpose, SanType,
+    };
+    use std::process::Command;
+
+    if Command::new("openssl").arg("version").output().is_err() {
+        eprintln!("sauté : openssl absent");
+        return;
+    }
+    let dir = scratch("openssl");
+    let now = UnixTime::now().as_secs() as i64;
+    let authority = Authority::load_or_create(&dir, now).unwrap();
+    let pem = |der: &[u8], name: &str| {
+        let path = dir.join(name);
+        let body = adzero_pem(der);
+        std::fs::write(&path, body).unwrap();
+        path
+    };
+    let ca = dir.join("ca.pem");
+    std::fs::write(&ca, authority.pem()).unwrap();
+    let verify = |cert: &std::path::Path, extra: &[&str]| {
+        Command::new("openssl")
+            .arg("verify")
+            .arg("-CAfile")
+            .arg(&ca)
+            .args(extra)
+            .arg(cert)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    let (chain, _) = authority
+        .issue_server("192.168.1.10".parse().unwrap(), Some("passerelle.local"), now)
+        .unwrap();
+    let server = pem(&chain[0], "server.pem");
+    assert!(verify(
+        &server,
+        &["-purpose", "sslserver", "-verify_ip", "192.168.1.10"]
+    ));
+
+    // Avec la clé de l'autorité : un certificat de courriel et un de
+    // signature de logiciel, pour des usages que l'autorité ne couvre pas.
+    let key = KeyPair::from_pem(&std::fs::read_to_string(dir.join("ca-key.pem")).unwrap()).unwrap();
+    let mut ca_params = CertificateParams::default();
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, authority.common_name());
+    ca_params
+        .distinguished_name
+        .push(DnType::OrganizationName, "ADZERO");
+    ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature];
+    let issuer = Issuer::new(ca_params, &key);
+    let issue = |eku: ExtendedKeyUsagePurpose, san: Option<SanType>, name: &str| {
+        let mut params = CertificateParams::default();
+        params.distinguished_name.push(DnType::CommonName, "Banque");
+        params.subject_alt_names = san.into_iter().collect();
+        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        params.extended_key_usages = vec![eku];
+        params.use_authority_key_identifier_extension = true;
+        let cert = params.signed_by(&KeyPair::generate().unwrap(), &issuer).unwrap();
+        pem(cert.der(), name)
+    };
+    let mail = issue(
+        ExtendedKeyUsagePurpose::EmailProtection,
+        Some(SanType::Rfc822Name(
+            "direction@banque.example".try_into().unwrap(),
+        )),
+        "mail.pem",
+    );
+    assert!(
+        !verify(&mail, &["-purpose", "smimesign"]),
+        "courriel signé accepté"
+    );
+    let code = issue(ExtendedKeyUsagePurpose::CodeSigning, None, "code.pem");
+    assert!(
+        !verify(&code, &["-purpose", "codesign"]),
+        "logiciel signé accepté"
+    );
+}
+
+fn adzero_pem(der: &[u8]) -> String {
+    use std::fmt::Write as _;
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for chunk in der.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                text.push(char::from(B64[((n >> (18 - 6 * i)) & 63) as usize]));
+            } else {
+                text.push('=');
+            }
+        }
+    }
+    let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
+    for line in text.as_bytes().chunks(64) {
+        let _ = writeln!(out, "{}", String::from_utf8_lossy(line));
+    }
+    out.push_str("-----END CERTIFICATE-----\n");
+    out
+}
+
 /// Une réponse HTTP lue en entier : statut, en-têtes (minuscules), corps.
 fn parse(raw: &[u8]) -> (u16, String, Vec<u8>) {
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
@@ -346,6 +455,37 @@ fn echange_https() {
         200,
         "la page d'installation a besoin du style"
     );
+    for file in ["/icon.svg", "/icons/apple-touch-icon.png"] {
+        assert_eq!(
+            plain(addr, file).0,
+            200,
+            "{file} : la page d'installation en a besoin"
+        );
+    }
+    // Tout le reste est renvoyé vers HTTPS, fichiers du centre compris.
+    for file in [
+        "/app.js",
+        "/manifest.webmanifest",
+        "/icons/icon-192.png",
+        "/sw.js",
+    ] {
+        let (status, head, _) = plain(addr, file);
+        assert_eq!(status, 308, "{file} servi en clair");
+        assert!(head.contains(&format!("location: {}{file}", info.origin)));
+    }
+    let mut stream = TcpStream::connect(addr).unwrap();
+    write!(
+        stream,
+        "POST /index.html HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    assert_eq!(
+        parse(&raw).0,
+        308,
+        "en clair, une écriture est aussi renvoyée vers HTTPS"
+    );
 
     // HTTPS avec l'autorité téléchargée : le centre et l'API, sur une
     // connexion persistante.
@@ -369,7 +509,22 @@ fn echange_https() {
     let (status, _, body) = read_response(&mut tls);
     assert_eq!(status, 200);
     let sw = String::from_utf8(body).unwrap();
-    assert!(!sw.contains("{{") && sw.contains("\"app.js\"") && sw.contains("adzero-control-"));
+    assert!(!sw.contains("{{") && sw.contains("\"app.js?v=") && sw.contains("adzero-control-"));
+    // La page charge le script de sa version, celui que le service worker garde.
+    let script = index
+        .split("src=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    assert!(script.starts_with("app.js?v="), "{script}");
+    assert!(
+        sw.contains(&format!("\"{script}\"")),
+        "{script} absent du service worker"
+    );
+    write!(tls, "GET /{script} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    let (status, head, _) = read_response(&mut tls);
+    assert_eq!(status, 200);
+    assert!(head.contains("content-type: text/javascript"));
 
     // Sans appareil appairé ni jeton : 503 ; puis appairage par le réseau.
     write!(tls, "GET /api/v1/status HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();

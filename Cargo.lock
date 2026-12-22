@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "adzero-api"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-compatibility",
  "adzero-core",
@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-cli"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-api",
  "adzero-compatibility",
@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-compatibility"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-core",
  "serde",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "getrandom 0.4.4",
  "thiserror",
@@ -67,7 +67,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-dns"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-rules",
  "thiserror",
@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-ffi"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-compatibility",
  "adzero-core",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-network"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-core",
  "adzero-dns",
@@ -103,14 +103,14 @@ dependencies = [
 
 [[package]]
 name = "adzero-rules"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "adzero-security"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64",
  "blake2",
@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-storage"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-core",
  "adzero-rules",
@@ -131,7 +131,7 @@ dependencies = [
 
 [[package]]
 name = "adzero-update"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adzero-core",
  "adzero-rules",

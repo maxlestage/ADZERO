@@ -231,10 +231,17 @@ fn listes_telechargees_par_l_application() {
     );
 
     *fake.body.lock().unwrap() = hosts("c", 300);
-    engine.update_lists(fake).unwrap();
+    engine.update_lists(fake.clone()).unwrap();
     assert!(blocked(&engine, "c1.example.org"));
     assert_eq!(engine.rollback_list("pubs".into()).unwrap(), 200);
     assert!(blocked(&engine, "a7.example.org"));
+    assert!(!blocked(&engine, "c1.example.org"));
+    assert!(!engine.lists().unwrap()[0].rolled_back);
+    // La source sert encore la version annulée : elle n'est pas réinstallée,
+    // et la liste le dit (pas une erreur).
+    let updates = engine.update_lists(fake).unwrap();
+    assert!(matches!(updates[0].result, ListUpdateResult::Rejected { .. }));
+    assert!(engine.lists().unwrap()[0].rolled_back);
     assert!(!blocked(&engine, "c1.example.org"));
 
     engine.set_list_enabled("pubs".into(), false).unwrap();
@@ -386,6 +393,136 @@ mod tunnel {
         assert_eq!(&payload[..2], &5u16.to_be_bytes());
     }
 
+    /// Un segment TCP de `flow`, en IPv4 ou en IPv6 selon ses adresses.
+    fn tcp(flow: &UdpFlow, flags: u8, sequence: u32, acknowledgment: u32, data: &[u8]) -> Vec<u8> {
+        let mut segment = Vec::new();
+        segment.extend_from_slice(&flow.source_port.to_be_bytes());
+        segment.extend_from_slice(&flow.destination_port.to_be_bytes());
+        segment.extend_from_slice(&sequence.to_be_bytes());
+        segment.extend_from_slice(&acknowledgment.to_be_bytes());
+        segment.extend_from_slice(&[0x50, flags, 0xFF, 0xFF, 0, 0, 0, 0]);
+        segment.extend_from_slice(data);
+        let length = segment.len() as u16;
+        let mut packet = match (flow.source, flow.destination) {
+            (std::net::IpAddr::V4(s), std::net::IpAddr::V4(d)) => {
+                let total = (20 + length).to_be_bytes();
+                let mut p = vec![0x45, 0, total[0], total[1], 0, 1, 0x40, 0, 64, 6, 0, 0];
+                p.extend_from_slice(&s.octets());
+                p.extend_from_slice(&d.octets());
+                p
+            }
+            (std::net::IpAddr::V6(s), std::net::IpAddr::V6(d)) => {
+                let l = length.to_be_bytes();
+                let mut p = vec![0x60, 0, 0, 0, l[0], l[1], 6, 64];
+                p.extend_from_slice(&s.octets());
+                p.extend_from_slice(&d.octets());
+                p
+            }
+            _ => unreachable!(),
+        };
+        packet.extend_from_slice(&segment);
+        packet
+    }
+
+    /// Vérifie que `packet` est un RST correct en réponse à `flow`, et
+    /// renvoie (drapeaux, numéro de séquence, accusé de réception).
+    fn reset_of(packet: &[u8], flow: &UdpFlow) -> (u8, u32, u32) {
+        use adzero_dns::tunnel::checksum;
+        let (header, source, destination, pseudo_tail): (usize, &[u8], &[u8], Vec<u8>) = match packet[0] >> 4
+        {
+            4 => {
+                assert_eq!(checksum(&[&packet[..20]]), 0, "somme de l'en-tête IPv4");
+                assert_eq!(packet[9], 6);
+                assert_eq!(u16::from_be_bytes([packet[2], packet[3]]) as usize, packet.len());
+                (20, &packet[12..16], &packet[16..20], vec![0, 6])
+            }
+            6 => {
+                assert_eq!(packet[6], 6);
+                assert_eq!(
+                    u16::from_be_bytes([packet[4], packet[5]]) as usize,
+                    packet.len() - 40
+                );
+                (40, &packet[8..24], &packet[24..40], vec![0, 0, 0, 6])
+            }
+            v => panic!("version IP {v}"),
+        };
+        let ip = |a: &[u8]| -> std::net::IpAddr {
+            match a.len() {
+                4 => <[u8; 4]>::try_from(a).unwrap().into(),
+                _ => <[u8; 16]>::try_from(a).unwrap().into(),
+            }
+        };
+        assert_eq!(ip(source), flow.destination, "le refus vient de l'adresse DNS");
+        assert_eq!(ip(destination), flow.source);
+        let segment = &packet[header..];
+        assert_eq!(segment.len(), 20);
+        let length = (segment.len() as u16).to_be_bytes();
+        let sum = if header == 20 {
+            checksum(&[source, destination, &pseudo_tail, &length, segment])
+        } else {
+            checksum(&[source, destination, &[0, 0], &length, &pseudo_tail, segment])
+        };
+        assert_eq!(sum, 0, "somme de contrôle TCP");
+        assert_eq!(
+            u16::from_be_bytes([segment[0], segment[1]]),
+            flow.destination_port
+        );
+        assert_eq!(u16::from_be_bytes([segment[2], segment[3]]), flow.source_port);
+        let word = |at: usize| u32::from_be_bytes(segment[at..at + 4].try_into().unwrap());
+        (segment[13], word(4), word(8))
+    }
+
+    #[test]
+    fn refuse_aussitot_le_dns_sur_tcp() {
+        // Après une réponse tronquée (TC), le client redemande en TCP : sans
+        // réponse, il attendrait son délai ; un RST le fait passer à la suite.
+        let dir = scratch("tunnel-tcp");
+        let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+        let v6 = UdpFlow {
+            source: "fdad:2e00::2".parse().unwrap(),
+            destination: "fdad:2e00::1".parse().unwrap(),
+            ..flow()
+        };
+        for flow in [flow(), v6] {
+            let PacketVerdict::Respond { packet } = engine.handle_packet(tcp(&flow, 0x02, 1000, 0, &[]))
+            else {
+                panic!("un SYN vers le port DNS doit être refusé ({:?})", flow.source);
+            };
+            assert_eq!(reset_of(&packet, &flow), (0x14, 0, 1001), "RST+ACK du SYN");
+
+            // Un segment avec accusé : RST au numéro accusé.
+            let PacketVerdict::Respond { packet } =
+                engine.handle_packet(tcp(&flow, 0x18, 5000, 77_777, b"\x00\x1d"))
+            else {
+                panic!("un segment vers le port DNS doit être refusé");
+            };
+            assert_eq!(reset_of(&packet, &flow), (0x04, 77_777, 0));
+
+            // Jamais de réponse à un RST, ni à un autre port.
+            assert!(matches!(
+                engine.handle_packet(tcp(&flow, 0x04, 1, 0, &[])),
+                PacketVerdict::Ignore
+            ));
+            let https = UdpFlow {
+                destination_port: 443,
+                ..flow
+            };
+            assert!(matches!(
+                engine.handle_packet(tcp(&https, 0x02, 1, 0, &[])),
+                PacketVerdict::Ignore
+            ));
+        }
+        // Tronqué ou fragmenté : rien.
+        let syn = tcp(&flow(), 0x02, 1, 0, &[]);
+        assert!(matches!(
+            engine.handle_packet(syn[..30].to_vec()),
+            PacketVerdict::Ignore
+        ));
+        let mut fragment = syn.clone();
+        fragment[6] = 0x20;
+        assert!(matches!(engine.handle_packet(fragment), PacketVerdict::Ignore));
+    }
+
     #[test]
     fn ignore_ce_qui_n_est_pas_du_dns() {
         let dir = scratch("tunnel-ignore");
@@ -521,4 +658,240 @@ fn catalogue_ajoute_a_l_ouverture() {
             .unwrap()
             .added
     );
+}
+
+#[test]
+fn sans_regle_la_protection_n_est_pas_active() {
+    // Première installation : les listes sont ajoutées, pas encore
+    // téléchargées. L'écran ne doit pas dire « protection active ».
+    let dir = scratch("sans-regle");
+    let engine = engine(&dir, "");
+    let status = engine.status().unwrap();
+    assert_eq!(status.paused_until, None);
+    assert!(!status.protection_active, "aucune règle : rien n'est bloqué");
+
+    engine
+        .add_list(
+            "pubs".into(),
+            "https://listes.example/pubs.txt".into(),
+            ListKind::Ads,
+        )
+        .unwrap();
+    assert!(!engine.status().unwrap().protection_active);
+    let fake = Arc::new(Fake {
+        body: Mutex::new(hosts("a", 100)),
+        urls: Mutex::default(),
+        fail: false,
+    });
+    engine.update_lists(fake).unwrap();
+    assert!(engine.status().unwrap().protection_active);
+}
+
+/// Un téléchargeur lent : il prévient quand il commence, puis attend.
+struct Slow {
+    started: Mutex<std::sync::mpsc::Sender<()>>,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+    body: Vec<u8>,
+}
+
+impl ListFetcher for Slow {
+    fn fetch(&self, _url: String, _etag: Option<String>) -> Result<FetchResult, FetchError> {
+        let _ = self.started.lock().unwrap().send(());
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(60));
+        Ok(FetchResult::Body {
+            bytes: self.body.clone(),
+            etag: None,
+        })
+    }
+}
+
+#[test]
+fn un_telechargement_lent_ne_bloque_pas_l_ecran() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    let dir = scratch("lent");
+    let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+    engine
+        .add_list(
+            "lente".into(),
+            "https://listes.example/lente.txt".into(),
+            ListKind::Ads,
+        )
+        .unwrap();
+    let (started, on_start) = channel();
+    let (release, on_release) = channel();
+    let slow = Arc::new(Slow {
+        started: Mutex::new(started),
+        release: Mutex::new(on_release),
+        body: hosts("l", 100),
+    });
+    let updater = {
+        let engine = engine.clone();
+        let slow = slow.clone();
+        std::thread::spawn(move || engine.update_lists(slow))
+    };
+    on_start.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    // Pendant le téléchargement, les actions de l'écran et la maintenance
+    // répondent.
+    let (done, on_done) = channel();
+    {
+        let engine = engine.clone();
+        std::thread::spawn(move || {
+            engine.allow_domain("cdn.example.com".into()).unwrap();
+            engine.pause(5).unwrap();
+            engine.resume().unwrap();
+            engine.status().unwrap();
+            engine.lists().unwrap();
+            engine.recent_detections(10).unwrap();
+            engine.maintain().unwrap();
+            done.send(()).unwrap();
+        });
+    }
+    if on_done.recv_timeout(Duration::from_secs(10)).is_err() {
+        release.send(()).unwrap();
+        panic!("les appels de l'écran attendent la fin du téléchargement");
+    }
+
+    // Une seconde mise à jour n'attend pas la première : elle est refusée.
+    let other = Arc::new(Fake {
+        body: Mutex::new(hosts("x", 100)),
+        urls: Mutex::default(),
+        fail: false,
+    });
+    let second = engine.update_lists(other.clone());
+    release.send(()).unwrap();
+    assert!(matches!(second, Err(EngineError::Invalid { .. })), "{second:?}");
+    assert!(other.urls.lock().unwrap().is_empty());
+
+    let updates = updater.join().unwrap().unwrap();
+    assert_eq!(
+        updates[0].result,
+        ListUpdateResult::Installed {
+            rules: 100,
+            previous_rules: 0
+        }
+    );
+    assert!(blocked(&engine, "l1.example.org"));
+    assert!(engine.update_lists(other).is_ok(), "de nouveau possible");
+}
+
+#[test]
+fn une_liste_retiree_pendant_son_telechargement_ne_revient_pas() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    let dir = scratch("retiree-pendant");
+    let engine = engine(&dir, "0.0.0.0 ads.example.com\n");
+    engine
+        .add_list(
+            "lente".into(),
+            "https://listes.example/lente.txt".into(),
+            ListKind::Ads,
+        )
+        .unwrap();
+    let (started, on_start) = channel();
+    let (release, on_release) = channel();
+    let slow = Arc::new(Slow {
+        started: Mutex::new(started),
+        release: Mutex::new(on_release),
+        body: hosts("l", 100),
+    });
+    let updater = {
+        let engine = engine.clone();
+        std::thread::spawn(move || engine.update_lists(slow))
+    };
+    on_start.recv_timeout(Duration::from_secs(10)).unwrap();
+    engine.remove_list("lente".into()).unwrap();
+    release.send(()).unwrap();
+    let updates = updater.join().unwrap().unwrap();
+    assert!(updates.is_empty(), "{updates:?}");
+    assert!(engine.lists().unwrap().is_empty());
+    assert!(!blocked(&engine, "l1.example.org"));
+    assert_eq!(engine.status().unwrap().lists.len(), 1);
+}
+
+#[test]
+fn la_maintenance_voit_les_listes_changees_par_un_autre_moteur() {
+    // L'application iOS et son extension : deux moteurs, une seule base.
+    let dir = scratch("deux-moteurs");
+    let app = engine(&dir, "0.0.0.0 ads.example.com\n");
+    let extension = engine(&dir, "0.0.0.0 ads.example.com\n");
+
+    app.add_list(
+        "pubs".into(),
+        "https://listes.example/pubs.txt".into(),
+        ListKind::Ads,
+    )
+    .unwrap();
+    let fake = Arc::new(Fake {
+        body: Mutex::new(hosts("a", 200)),
+        urls: Mutex::default(),
+        fail: false,
+    });
+    app.update_lists(fake).unwrap();
+    assert!(blocked(&app, "a7.example.org"));
+    assert!(extension.maintain().unwrap(), "nouvelle liste : filtre changé");
+    assert!(
+        blocked(&extension, "a7.example.org"),
+        "liste ajoutée par l'application"
+    );
+
+    // Désactivée dans l'application pour un faux positif : l'extension cesse
+    // de bloquer à sa maintenance suivante.
+    app.set_list_enabled("pubs".into(), false).unwrap();
+    extension.maintain().unwrap();
+    assert!(!blocked(&extension, "a7.example.org"), "liste désactivée");
+    assert!(blocked(&extension, "ads.example.com"));
+
+    app.set_list_enabled("pubs".into(), true).unwrap();
+    extension.maintain().unwrap();
+    assert!(blocked(&extension, "a7.example.org"), "liste réactivée");
+
+    app.remove_list("pubs".into()).unwrap();
+    extension.maintain().unwrap();
+    assert!(!blocked(&extension, "a7.example.org"), "liste retirée");
+    assert_eq!(extension.status().unwrap().lists.len(), 1);
+    assert!(!extension.maintain().unwrap(), "rien de nouveau");
+}
+
+#[test]
+fn une_liste_illisible_ne_fait_pas_echouer_la_maintenance() {
+    // L'application ajoute une source ; le fichier que voit l'extension est
+    // illisible (ici, octets non UTF-8 ; ailleurs, droits ou fichier retiré
+    // entre-temps). La maintenance garde les règles précédentes sans erreur,
+    // et la pause, qui finit par une maintenance, réussit.
+    let dir = scratch("liste-illisible");
+    let app = engine(&dir, "0.0.0.0 ads.example.com\n");
+    let extension = engine(&dir, "0.0.0.0 ads.example.com\n");
+    app.add_list(
+        "pubs".into(),
+        "https://listes.example/pubs.txt".into(),
+        ListKind::Ads,
+    )
+    .unwrap();
+    let path = app.status().unwrap().lists[1].path.clone();
+    std::fs::write(&path, b"0.0.0.0 a1.example.org\n\xff\xfe\n").unwrap();
+
+    assert!(!extension.maintain().unwrap(), "rien de changé, sans erreur");
+    assert!(!extension.maintain().unwrap(), "retentée plus tard, sans erreur");
+    assert!(blocked(&extension, "ads.example.com"), "règles précédentes");
+    assert_eq!(extension.status().unwrap().lists.len(), 1);
+
+    extension.pause(30).unwrap();
+    assert!(extension.status().unwrap().paused_until.is_some());
+    assert!(!blocked(&extension, "ads.example.com"), "pause appliquée");
+    extension.resume().unwrap();
+    assert!(blocked(&extension, "ads.example.com"));
+
+    // Le fichier redevient lisible : il est chargé à la maintenance suivante.
+    std::fs::write(&path, hosts("a", 5)).unwrap();
+    assert!(extension.maintain().unwrap(), "liste chargée");
+    assert!(blocked(&extension, "a1.example.org"));
+    assert_eq!(extension.status().unwrap().lists.len(), 2);
 }

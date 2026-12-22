@@ -22,6 +22,11 @@ use crate::filter::{Filter, FilterHandle};
 const BATCH: usize = 5_000;
 /// Durée de conservation de l'historique détaillé par défaut, en jours.
 pub const DEFAULT_RETENTION_DAYS: u32 = 30;
+/// Délai, en secondes, avant de relire des listes dont la lecture a échoué
+/// alors qu'aucun fichier n'a changé depuis : l'erreur peut avoir disparu
+/// sans toucher aux fichiers (droits corrigés, trop de fichiers ouverts,
+/// erreur d'entrée/sortie passagère).
+const RETRY_FAILED_AFTER: UnixSeconds = 60;
 
 /// Une liste de filtrage sur disque.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +62,13 @@ struct ListState {
     skipped: usize,
 }
 
+/// Le dernier rechargement manqué : les dates des fichiers à ce moment, et
+/// l'heure du dernier essai.
+struct Failure {
+    stamps: Vec<Option<Stamp>>,
+    at: UnixSeconds,
+}
+
 /// Tout ce qui, dans la base, change le filtre.
 #[derive(PartialEq, Eq)]
 struct Snapshot {
@@ -85,6 +97,14 @@ pub struct Maintenance {
     base: Arc<RuleSet>,
     snapshot: Option<Snapshot>,
     filter: FilterHandle,
+    /// Le filtre remplacé au dernier rechargement, gardé jusqu'au suivant :
+    /// c'est ce fil qui le libère, pas un fil DNS qui l'utilisait encore.
+    retired: Option<Arc<Filter>>,
+    /// Le dernier rechargement manqué : on réessaie dès qu'un fichier change
+    /// de nouveau, et sinon au plus une fois par minute
+    /// (`RETRY_FAILED_AFTER`). L'échec n'est signalé qu'une fois par état
+    /// des fichiers.
+    failed: Option<Failure>,
     records: Receiver<DetectionRecord>,
     pending: Vec<DetectionRecord>,
     /// Intervalle de rechargement des listes et de la configuration.
@@ -123,6 +143,8 @@ impl Maintenance {
             lists,
             snapshot: None,
             filter,
+            retired: None,
+            failed: None,
             records,
             pending: Vec::new(),
             refresh: Duration::from_secs(5),
@@ -130,7 +152,7 @@ impl Maintenance {
             clients: None,
         };
         maintenance
-            .reload_lists()
+            .reload_lists(false)
             .map_err(|(path, source)| MaintenanceError::List { path, source })?;
         maintenance.refresh(now())?;
         Ok(maintenance)
@@ -153,6 +175,10 @@ impl Maintenance {
     /// désactivée) et installe le nouveau filtre. Si une liste est illisible,
     /// rien ne change : les listes et les règles précédentes restent.
     pub fn set_lists(&mut self, lists: Vec<ListFile>, now: UnixSeconds) -> Result<(), MaintenanceError> {
+        // Comme dans `refresh` : le filtre remplacé au tour précédent est
+        // libéré avant de construire le nouveau jeu de règles, pour n'en
+        // garder que deux à la fois (celui en service et le nouveau).
+        self.retired = None;
         let previous = std::mem::replace(
             &mut self.lists,
             lists
@@ -165,7 +191,7 @@ impl Maintenance {
                 })
                 .collect(),
         );
-        if let Err((path, source)) = self.reload_lists() {
+        if let Err((path, source)) = self.reload_lists(false) {
             self.lists = previous;
             return Err(MaintenanceError::List { path, source });
         }
@@ -178,20 +204,50 @@ impl Maintenance {
     /// Recharge les listes modifiées et relit la configuration ; installe un
     /// nouveau filtre si quelque chose a changé. Renvoie vrai dans ce cas.
     ///
-    /// Une liste devenue illisible garde sa version précédente.
+    /// Une liste devenue illisible garde sa version précédente, et les autres
+    /// aussi : les règles ne sont gardées qu'une fois, toutes listes
+    /// confondues, donc aucune mise à jour n'entre en service tant que cette
+    /// liste reste illisible. La lecture est réessayée à chaque changement
+    /// d'un fichier, et sinon au plus une fois par minute (une erreur
+    /// passagère, des droits corrigés) ; l'échec n'est écrit au journal
+    /// qu'une fois par état des fichiers. Dès que la lecture réussit, toutes
+    /// les mises à jour en attente entrent en service ensemble.
+    ///
+    /// Une liste dont le fichier a disparu reste en service tant que rien
+    /// d'autre ne change ; elle ne bloque pas pour autant les mises à jour
+    /// des autres listes : au rechargement suivant, elle est retirée
+    /// (`adzero lists remove`), et revient si le fichier réapparaît.
     pub fn refresh(&mut self, now: UnixSeconds) -> Result<bool, StoreError> {
-        let lists_changed = self.lists.iter().any(|list| {
-            let stamp = std::fs::metadata(&list.file.path).ok().map(|m| Stamp::of(&m));
-            stamp.is_some() && stamp != list.stamp
-        });
+        // Le filtre remplacé au tour précédent n'est plus utilisé par aucune
+        // requête : il est libéré ici, hors du chemin des réponses.
+        self.retired = None;
+        let stamps: Vec<Option<Stamp>> = self
+            .lists
+            .iter()
+            .map(|list| std::fs::metadata(&list.file.path).ok().map(|m| Stamp::of(&m)))
+            .collect();
+        let lists_changed = self
+            .lists
+            .iter()
+            .zip(&stamps)
+            .any(|(list, stamp)| stamp.is_some() && *stamp != list.stamp);
+        // Après un échec, on réessaie si un fichier a changé depuis, ou si le
+        // dernier essai date (une horloge revenue en arrière compte aussi).
+        let same_failure = self.failed.as_ref().filter(|f| f.stamps == stamps);
+        let retry_due = same_failure.is_none_or(|f| now < f.at || now - f.at >= RETRY_FAILED_AFTER);
+        let same_failure = same_failure.is_some();
         let lists_changed = lists_changed
-            && match self.reload_lists() {
+            && retry_due
+            && match self.reload_lists(true) {
                 Ok(()) => true,
                 Err((path, e)) => {
-                    eprintln!(
-                        "adzero : {} illisible, les listes précédentes restent en service : {e}",
-                        path.display()
-                    );
+                    if !same_failure {
+                        eprintln!(
+                            "adzero : {} illisible, les listes précédentes restent en service : {e}",
+                            path.display()
+                        );
+                    }
+                    self.failed = Some(Failure { stamps, at: now });
                     false
                 }
             };
@@ -203,14 +259,16 @@ impl Maintenance {
         if !lists_changed && self.snapshot.as_ref() == Some(&snapshot) {
             return Ok(false);
         }
-        self.filter.set(
-            Filter::new(
-                self.base.clone(),
-                &snapshot.devices,
-                snapshot.paused_until,
-                Policy::DEFAULT,
-            )
-            .with_allowed(&snapshot.allowed),
+        self.retired = Some(
+            self.filter.set(
+                Filter::new(
+                    self.base.clone(),
+                    &snapshot.devices,
+                    snapshot.paused_until,
+                    Policy::DEFAULT,
+                )
+                .with_allowed(&snapshot.allowed),
+            ),
         );
         self.snapshot = Some(snapshot);
         Ok(true)
@@ -218,12 +276,25 @@ impl Maintenance {
 
     /// Relit toutes les listes et reconstruit le jeu de règles. Si une seule
     /// est illisible, rien ne change : les règles précédentes restent en
-    /// service.
-    fn reload_lists(&mut self) -> Result<(), (PathBuf, io::Error)> {
+    /// service. Avec `missing_is_removed`, un fichier absent compte comme une
+    /// liste vide (supprimée) au lieu d'être une erreur.
+    fn reload_lists(&mut self, missing_is_removed: bool) -> Result<(), (PathBuf, io::Error)> {
         let mut base = RuleSet::new();
         let mut states = Vec::with_capacity(self.lists.len());
         for list in &self.lists {
-            let (stamp, text) = read_list(&list.file).map_err(|e| (list.file.path.clone(), e))?;
+            let (stamp, text) = match read_list(&list.file) {
+                Ok(read) => read,
+                Err(e) if missing_is_removed && e.kind() == io::ErrorKind::NotFound => {
+                    if list.stamp.is_some() {
+                        eprintln!(
+                            "adzero : {} supprimée, ses règles sont retirées du filtre",
+                            list.file.path.display()
+                        );
+                    }
+                    (None, String::new())
+                }
+                Err(e) => return Err((list.file.path.clone(), e)),
+            };
             let parsed = parse_list(&text);
             base.add_list_as(&parsed, list.file.category);
             states.push((stamp, parsed.rules.len(), parsed.skipped.len()));
@@ -234,6 +305,7 @@ impl Maintenance {
             list.skipped = skipped;
         }
         self.base = Arc::new(base);
+        self.failed = None;
         Ok(())
     }
 
@@ -271,6 +343,14 @@ impl Maintenance {
 
     /// Boucle de maintenance, jusqu'à ce que `stop` passe à vrai.
     pub fn run(mut self, stop: &AtomicBool) {
+        // Le diagnostic doit savoir si les appareils du réseau sont notés.
+        let discovery = if self.clients.is_some() { "1" } else { "0" };
+        if let Err(e) = self
+            .store
+            .set_setting(crate::doctor::DISCOVERY_SETTING, discovery)
+        {
+            eprintln!("adzero : réglage de découverte non noté : {e}");
+        }
         let mut last_refresh = Instant::now();
         let mut last_purge: Option<Instant> = None;
         while !stop.load(Ordering::Relaxed) {

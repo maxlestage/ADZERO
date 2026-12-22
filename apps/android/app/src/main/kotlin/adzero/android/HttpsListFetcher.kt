@@ -12,13 +12,19 @@ import java.net.URL
 /**
  * Le téléchargeur des listes, par la pile HTTPS du système (proxy et
  * certificats de l'appareil). Le moteur valide ensuite chaque version.
+ *
+ * `timeoutMs` borne chaque connexion et chaque lecture ; `totalTimeoutMs`
+ * borne le téléchargement entier, redirections comprises : un serveur qui
+ * envoie un octet de temps en temps ne le fait pas durer sans fin.
  */
 class HttpsListFetcher(
     private val userAgent: String,
     private val timeoutMs: Int = 30_000,
     private val maxBytes: Int = 32 * 1024 * 1024,
+    private val totalTimeoutMs: Long = 5 * 60_000L,
 ) : ListFetcher {
     override fun fetch(url: String, etag: String?): FetchResult {
+        val deadline = System.nanoTime() + totalTimeoutMs * 1_000_000L
         val first = parse(url)
         var current = first
         repeat(MAX_REDIRECTS + 1) {
@@ -33,12 +39,12 @@ class HttpsListFetcher(
             }
             try {
                 connection.instanceFollowRedirects = false
-                connection.connectTimeout = timeoutMs
-                connection.readTimeout = timeoutMs
+                connection.connectTimeout = remaining(deadline)
+                connection.readTimeout = remaining(deadline)
                 connection.setRequestProperty("User-Agent", userAgent)
                 if (etag != null) connection.setRequestProperty("If-None-Match", etag)
                 when (val code = connection.responseCode) {
-                    200 -> return FetchResult.Body(read(connection.inputStream), connection.getHeaderField("ETag"))
+                    200 -> return FetchResult.Body(read(connection.inputStream, deadline), connection.getHeaderField("ETag"))
                     304 -> return FetchResult.NotModified
                     301, 302, 303, 307, 308 -> {
                         val location = connection.getHeaderField("Location")
@@ -62,12 +68,23 @@ class HttpsListFetcher(
         throw FetchException.Failed("adresse invalide : $url")
     }
 
-    private fun read(input: InputStream): ByteArray = input.use {
+    /** Le délai d'une connexion ou d'une lecture, dans la limite du total. */
+    private fun remaining(deadline: Long): Int {
+        val left = (deadline - System.nanoTime()) / 1_000_000L
+        if (left <= 0) throw tooLong()
+        return left.coerceAtMost(timeoutMs.toLong()).toInt()
+    }
+
+    private fun tooLong() =
+        FetchException.Failed("téléchargement trop long : plus de ${totalTimeoutMs / 1000} s")
+
+    private fun read(input: InputStream, deadline: Long): ByteArray = input.use {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(64 * 1024)
         var n = it.read(buffer)
         while (n >= 0) {
             if (out.size() + n > maxBytes) throw FetchException.Failed("liste trop grande : plus de $maxBytes octets")
+            if (System.nanoTime() - deadline > 0) throw tooLong()
             out.write(buffer, 0, n)
             n = it.read(buffer)
         }

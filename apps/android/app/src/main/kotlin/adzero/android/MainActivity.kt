@@ -10,12 +10,16 @@ import adzero.engine.Statistics
 import adzero.engine.version
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -25,20 +29,22 @@ import android.widget.TextView
 import android.widget.Toast
 import java.text.DateFormat
 import java.util.Date
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 
 /**
  * L'écran unique : état, interrupteur, pause, listes, détections récentes,
  * domaines autorisés et mentions des licences. Les appels au moteur se font
- * hors du fil d'interface.
+ * hors du fil d'interface. Une fois l'écran détruit (rotation, retour), plus
+ * rien n'est soumis ni affiché : le processus, qui porte aussi le service VPN,
+ * ne doit jamais tomber pour un écran disparu.
  */
 class MainActivity : Activity() {
-    private lateinit var worker: ExecutorService
+    private lateinit var worker: SerialWorker
+    private val handler = Handler(Looper.getMainLooper())
     private val app get() = application as AdzeroApplication
 
     private lateinit var state: TextView
     private lateinit var warning: TextView
+    private lateinit var lockdownWarning: TextView
     private lateinit var toggle: Button
     private lateinit var statistics: TextView
     private lateinit var lists: LinearLayout
@@ -48,9 +54,10 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        worker = Executors.newSingleThreadExecutor()
+        worker = SerialWorker()
         state = findViewById(R.id.state)
         warning = findViewById(R.id.private_dns_warning)
+        lockdownWarning = findViewById(R.id.lockdown_warning)
         toggle = findViewById(R.id.toggle)
         statistics = findViewById(R.id.statistics)
         lists = findViewById(R.id.lists)
@@ -65,6 +72,7 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.allow).setOnClickListener { allowDomain() }
         findViewById<Button>(R.id.licenses).setOnClickListener { showLicenses() }
         findViewById<TextView>(R.id.about).text = getString(R.string.about, version())
+        lockdownWarning.setOnClickListener { openVpnSettings() }
     }
 
     override fun onResume() {
@@ -73,6 +81,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // Les rafraîchissements différés ne visent plus un écran vivant.
+        handler.removeCallbacksAndMessages(null)
         worker.shutdown()
         super.onDestroy()
     }
@@ -107,22 +117,26 @@ class MainActivity : Activity() {
 
     private fun launchService() {
         startService(Intent(this, AdzeroVpnService::class.java).setAction(AdzeroVpnService.ACTION_START))
-        toggle.postDelayed({ refresh() }, REFRESH_DELAY_MS)
+        handler.postDelayed({ refresh() }, REFRESH_DELAY_MS)
     }
 
     private fun stopProtection() {
         startService(Intent(this, AdzeroVpnService::class.java).setAction(AdzeroVpnService.ACTION_STOP))
-        toggle.postDelayed({ refresh() }, REFRESH_DELAY_MS)
+        handler.postDelayed({ refresh() }, REFRESH_DELAY_MS)
     }
 
     /** Relit tout l'état du moteur puis met l'écran à jour. */
     private fun refresh() {
+        if (isDestroyed) return
         warning.visibility = if (strictPrivateDns()) View.VISIBLE else View.GONE
-        worker.execute {
+        worker.submit {
+            // Relu à chaque affichage : l'option se coche dans les paramètres, tunnel établi.
+            val lockdown = AdzeroVpnService.lockdown
+            onScreen { lockdownWarning.visibility = if (lockdown) View.VISIBLE else View.GONE }
             val engine = app.engine()
             if (engine == null) {
-                runOnUiThread { state.text = getString(R.string.engine_error, app.engineError ?: "?") }
-                return@execute
+                onScreen { state.text = getString(R.string.engine_error, app.engineError ?: "?") }
+                return@submit
             }
             val snapshot = runCatching {
                 Snapshot(
@@ -132,7 +146,7 @@ class MainActivity : Activity() {
                     engine.allowedDomains(),
                 )
             }
-            runOnUiThread {
+            onScreen {
                 snapshot.onSuccess { show(it) }.onFailure { state.text = it.message }
             }
         }
@@ -181,7 +195,11 @@ class MainActivity : Activity() {
         var text = getString(R.string.list_line, list.name, kind, rules(list.rules.toLong()), updated)
         if (!list.enabled) text += " — " + getString(R.string.list_disabled)
         list.signingKeyId?.let { text += "\n" + getString(R.string.list_signed, it) }
-        list.lastError?.let { text += "\n" + getString(R.string.list_error, it) }
+        if (list.rolledBack) {
+            text += "\n" + getString(R.string.list_rolled_back)
+        } else {
+            list.lastError?.let { text += "\n" + getString(R.string.list_error, it) }
+        }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         box.addView(line(text))
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -215,7 +233,7 @@ class MainActivity : Activity() {
         }
         act {
             it.addList(name, url, kind)
-            runOnUiThread {
+            onScreen {
                 findViewById<EditText>(R.id.list_name).text.clear()
                 findViewById<EditText>(R.id.list_url).text.clear()
             }
@@ -244,7 +262,7 @@ class MainActivity : Activity() {
         if (domain.isEmpty()) return
         act {
             it.allowDomain(domain)
-            runOnUiThread { field.text.clear() }
+            onScreen { field.text.clear() }
             null
         }
     }
@@ -269,17 +287,30 @@ class MainActivity : Activity() {
      * message éventuel ou l'erreur, puis rafraîchit l'écran.
      */
     private fun act(action: (Engine) -> Any?) {
-        worker.execute {
-            val engine = app.engine() ?: return@execute
+        if (isDestroyed) return
+        worker.submit {
+            val engine = app.engine() ?: return@submit
             val message = try {
                 action(engine) as? String
             } catch (e: EngineException) {
                 e.message
             }
-            runOnUiThread {
+            onScreen {
                 message?.let { toast(it) }
                 refresh()
             }
+        }
+    }
+
+    /** Exécute `block` sur le fil d'interface, seulement si l'écran existe encore. */
+    private fun onScreen(block: () -> Unit) = runOnUiThread { if (!isDestroyed) block() }
+
+    /** Ouvre les réglages VPN d'Android, où se décoche « Bloquer les connexions sans VPN ». */
+    private fun openVpnSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            // Certains appareils (téléviseurs) n'ont pas cet écran : le texte suffit.
         }
     }
 

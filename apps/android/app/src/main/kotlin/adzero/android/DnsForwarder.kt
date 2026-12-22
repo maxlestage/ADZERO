@@ -15,17 +15,31 @@ class DnsForwarder(
     private val timeoutMs: Int = 2_500,
 ) {
     /**
-     * Envoie `query` aux résolveurs, dans l'ordre, et renvoie le premier
-     * résultat que `accept` retient (`null` : datagramme ignoré, par exemple
-     * une réponse à une autre requête). `null` si aucun ne répond.
+     * Le dernier résolveur qui a répondu : essayé en premier. Un résolveur
+     * muet en tête de liste ne coûte ainsi son délai qu'une fois, pas à
+     * chaque requête.
+     */
+    @Volatile
+    private var preferred: InetSocketAddress? = null
+
+    /**
+     * Envoie `query` aux résolveurs, en commençant par le dernier qui a
+     * répondu puis dans l'ordre du réseau, et renvoie le premier résultat
+     * que `accept` retient (`null` : datagramme ignoré, par exemple une
+     * réponse à une autre requête). `null` si aucun ne répond.
      */
     fun <T : Any> exchange(query: ByteArray, servers: List<InetSocketAddress>, accept: (ByteArray) -> T?): T? {
-        for (server in servers) {
+        val first = preferred
+        val ordered = if (first != null && first in servers) listOf(first) + servers.filter { it != first } else servers
+        for (server in ordered) {
             try {
                 DatagramSocket().use { socket ->
                     prepare(socket)
                     socket.send(DatagramPacket(query, query.size, server))
-                    receive(socket, server, accept)?.let { return it }
+                    receive(socket, server, accept)?.let {
+                        preferred = server
+                        return it
+                    }
                 }
             } catch (_: IOException) {
                 // Réseau injoignable, socket refusée : résolveur suivant.

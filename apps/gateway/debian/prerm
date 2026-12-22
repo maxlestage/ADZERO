@@ -3,7 +3,9 @@ set -e
 
 if [ "$1" = remove ]; then
     if [ -d /run/systemd/system ]; then
-        deb-systemd-invoke stop adzero.service adzero-upgrade.timer >/dev/null || true
+        # Le minuteur arrêté n'arrête pas une mise à jour déjà lancée : elle
+        # réinstallerait le paquet que l'on retire. Elle est donc arrêtée aussi.
+        deb-systemd-invoke stop adzero.service adzero-upgrade.timer adzero-upgrade.service >/dev/null || true
     fi
     deb-systemd-helper disable adzero.service adzero-upgrade.timer >/dev/null || true
 fi

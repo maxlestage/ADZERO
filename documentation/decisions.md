@@ -71,7 +71,17 @@ par des tests de non-régression :
    segments arrivent avec ceux du programme, la bloquer couperait le film.
 4. **Une exception l'emporte toujours sur un blocage** (`adzero_rules::RuleSet`).
 5. **Une règle de portée incertaine est écartée**, pas élargie au domaine
-   entier ; une règle d'un seul label (`com`) est refusée.
+   entier ; une règle d'un seul label (`com`) est refusée. Une ligne qui
+   porte une marque de règle cosmétique, de script ou de filtrage HTML
+   (`##`, `#@#`, `#?#`, `#$#`, `#%#`, `$$`, `$@$` et leurs variantes) est
+   écartée en entier, même si un nom de domaine la précède : elle vise une
+   page, pas un serveur. Ces marques sont cherchées hors du commentaire de
+   fin, qui commence à un « # » précédé d'un espacement ; un « # » collé au
+   nom (`example.com#x`) fait écarter la ligne. Exception, dans le doute :
+   une ligne de domaine seul dont ce « commentaire » commence lui-même par
+   une marque (`example.com ##.ad`, `example.com #$#...`) est une règle
+   cosmétique mal espacée et est écartée ; seule une ligne hosts (adresse en
+   tête) garde un commentaire quel qu'il soit (`adzero_rules::parse_list`).
 6. **Aucune compatibilité annoncée sans test documenté.** Le référentiel est
    refusé au chargement si une fiche affirme une compatibilité ou une capacité
    sans vérification (`adzero_compatibility::Matrix`). Sans test validé,
@@ -80,15 +90,21 @@ par des tests de non-régression :
    effectivement neutralisée ; la base refuse un résultat « neutralisé » pour
    une action qui ne neutralise rien.
 8. **Fail-open.** Une requête DNS incomprise est transmise telle quelle ;
-   une liste illisible laisse les règles précédentes en service ;
+   une liste illisible laisse les règles précédentes en service (celles de
+   toutes les listes, tant qu'elle reste illisible) ;
    l'enregistrement d'une détection ne retarde jamais une réponse.
 9. **Domaines essentiels jamais bloqués.** Détection de portail captif,
-   test de connectivité et heure réseau (`adzero_rules::ESSENTIAL_DOMAINS`)
-   passent quelle que soit la liste : les bloquer couperait le réseau, pas
-   une publicité.
+   test de connectivité (sondes d'Apple, d'Android, de Firefox, de Debian,
+   de GNOME, d'Ubuntu, et zones entières `msftconnecttest.com` et
+   `msftncsi.com` des sondes de Windows) et heure réseau (serveurs d'heure
+   d'Apple, d'Android, de Google, de Windows, `pool.ntp.org`), sous-domaines
+   compris (`adzero_rules::ESSENTIAL_DOMAINS`), passent quelle que soit la
+   liste : les bloquer couperait le réseau, pas une publicité.
 10. **Une liste n'entre en service que si elle est saine** (UTF-8, règles
     lisibles, pas de chute brutale) ; sinon la version en service reste, et
-    la précédente est toujours disponible pour un retour arrière.
+    la précédente est toujours disponible pour un retour arrière. Le retour
+    arrière dure : tant que la source sert la version annulée, les mises à
+    jour ne la réinstallent pas ; une autre version s'installe normalement.
 11. **Aucune donnée de visionnage n'est stockée.** Une détection ne porte ni
    titre ni contenu ; un nom d'hôte n'est gardé que pour une requête
    publicitaire effectivement bloquée, afin de pouvoir corriger un faux positif.
@@ -101,20 +117,34 @@ un service en ligne : rien ne quitte le réseau de la maison (D1).
 - **HTTPS obligatoire sur le réseau.** Un navigateur n'installe une
   application web et n'active son service worker que dans un contexte sûr ;
   et un jeton ne doit pas circuler en clair sur le Wi-Fi. Le HTTP en clair
-  ne sert que la page d'installation, le profil et le certificat.
+  ne sert que la page d'installation, le profil, le certificat et les
+  trois fichiers que la page affiche (sa feuille de style et deux
+  icônes) ; l'API y répond 403, et tout le reste, écritures comprises, est
+  renvoyé vers HTTPS (308).
 - **Une autorité par passerelle, limitée au réseau local.** Pas d'autorité
   publique possible pour une adresse privée. L'autorité créée par la
   passerelle porte une contrainte de noms critique (adresses privées,
-  `.local`, `.home.arpa`) : installée sur un iPhone, elle ne peut rien
-  garantir d'autre, même volée. Les vérificateurs qui l'appliquent (rustls,
-  OpenSSL) sont testés par la CI.
+  `.local`, `.home.arpa`) : installée sur un iPhone, elle ne peut garantir
+  aucun site d'Internet, même volée. Les vérificateurs qui l'appliquent
+  (rustls, OpenSSL) sont testés par la CI.
+- **Une autorité réservée aux serveurs TLS.** Son certificat porte l'usage
+  étendu `serverAuth` seul, et sa contrainte de noms n'admet aucune adresse
+  de courriel réelle : sa clé ne peut signer ni un courriel (S/MIME) ni un
+  logiciel pour un vérificateur qui applique ces extensions (OpenSSL le
+  refuse, essai à l'appui). Seule une autorité créée par ADZERO 0.14.0 ou
+  plus récent porte ces deux protections ; une autorité plus ancienne reste
+  en service telle quelle. Pour les lui donner, il faut la recréer et
+  remplacer le profil sur chaque appareil, ancien profil supprimé d'abord
+  (marche à suivre : [api.md](api.md#sécurité)).
 - **Un jeton par appareil, obtenu par un code court.** Saisir un jeton de
   64 caractères sur un téléphone est impraticable ; un code de 8 caractères,
   10 minutes, usage unique, 5 essais, l'est. Chaque appareil se révoque seul.
 - **Un serveur HTTP minimal plutôt qu'une pile asynchrone.** Quelques
   dizaines de requêtes par minute au plus : un fil par connexion suffit.
   Corps de taille connue seulement, pas de corps découpé : aucune
-  ambiguïté d'analyse possible.
+  ambiguïté d'analyse possible. Délais et connexions bornés (par requête,
+  par connexion, par adresse sur le réseau ; détail dans
+  [l'API](api.md#sécurité)) : un client lent ne garde pas une place.
 
 ## D7. Signatures : minisign (Ed25519)
 
@@ -135,10 +165,15 @@ un service en ligne : rien ne quitte le réseau de la maison (D1).
 
 ## D8. Mises à jour silencieuses, listes de tous les pays d'office
 
-- **Rien à demander, tout à vérifier.** Les mises à jour (listes et
-  logiciel) s'installent sans question à l'utilisateur, mais jamais sans
-  signature valide ni vers une version plus ancienne. Le journal de
-  sécurité garde la trace de chaque changement de version.
+- **Rien à demander, tout à vérifier.** Les mises à jour s'installent sans
+  question à l'utilisateur. Le logiciel de la passerelle n'est installé
+  qu'avec une signature valide et vers une version plus récente. Une liste
+  n'est installée que si elle est saine (validation), et, si sa source
+  exige une clé, avec une signature valide et pas plus ancienne que la
+  version en service ; les listes du catalogue n'ont pas de clé à ce jour.
+  Le journal de sécurité note les changements de version du logiciel, les
+  listes refusées et les retours arrière ; une mise à jour ordinaire d'une
+  liste n'y est pas notée (elle se voit dans l'historique de la liste).
 - **Le logiciel des téléphones passe par les magasins.** iOS et Android
   n'autorisent pas une application à se remplacer elle-même ; les mises à
   jour automatiques de l'App Store et de Google Play sont le seul chemin

@@ -82,7 +82,9 @@ function dnsQuery(port, name, from) {
   page.on('console', (m) => { if (m.type() === 'error' && !offline && !/401|403/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('request', (r) => { if (!r.url().startsWith(origin + '/')) errors.push('externe ' + r.url()); });
-  page.on('dialog', (d) => d.accept());
+  // Confirmations acceptées ; une question (prompt) reçoit `promptAnswer`.
+  let promptAnswer = '';
+  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? promptAnswer : undefined));
   // Attend une notification contenant `text` (une précédente peut être encore affichée).
   const toast = async (text) => {
     await page.waitForFunction((t) => { const el = document.querySelector('#toast'); return !el.hidden && el.textContent.includes(t); }, text, { timeout: 10000 }).catch(() => {});
@@ -152,6 +154,13 @@ function dnsQuery(port, name, from) {
   await page.click('#devices .switch input');
   ok((await toast("n'est plus filtré")).includes("Télé du salon n'est plus filtré"), 'appareil exclu du filtrage');
   ok(cli('device', 'list').includes('exclu'), "exclusion enregistrée par la passerelle");
+  ok(await page.waitForFunction(() => document.querySelector('#devices li .sub').textContent.includes('non filtré'), null, { timeout: 5000 })
+    .then(() => true, () => false), 'la ligne suit l\'interrupteur (« non filtré »)');
+  promptAnswer = 'Télé de la chambre';
+  await page.click('#devices button[aria-label="Renommer Télé du salon"]');
+  ok((await toast("s'appelle maintenant")).includes('Télé de la chambre'), 'appareil renommé depuis le centre de contrôle');
+  await page.waitForFunction(() => document.querySelector('#devices li .title').textContent === 'Télé de la chambre');
+  ok(cli('device', 'list').includes('Télé de la chambre'), 'nouveau nom enregistré par la passerelle');
   ok((await page.textContent('#clients')).includes('cet appareil'), 'cet appareil reconnu parmi les accès');
   if (lan) {
     ok((await page.textContent('#seen')).includes(lan), `appareil vu sur le réseau (${lan})`);

@@ -233,6 +233,152 @@ fn nouvelle_version_et_retour_arriere() {
     assert_eq!(versions.len(), 3);
     assert!(versions[1].2, "la version annulée est marquée");
     assert_eq!(env.store.security_events(1).unwrap()[0].1, "list-rollback");
+
+    // La source sert toujours la version annulée : elle n'est pas
+    // réinstallée par la mise à jour suivante, et cela se voit.
+    assert_eq!(env.update(false), UpdateOutcome::Rejected(Rejection::RolledBack));
+    assert_eq!(env.current_rules(), 200, "le retour arrière dure");
+    assert_eq!(env.store.list_versions("pubs", 10).unwrap().len(), 3);
+    let last_error = env.store.list_source("pubs").unwrap().unwrap().last_error;
+    assert!(
+        last_error
+            .as_deref()
+            .is_some_and(|e| e.contains("retour arrière")),
+        "{last_error:?}"
+    );
+    // Le choix de l'utilisateur n'est pas une attaque : pas d'événement.
+    assert_eq!(env.store.security_events(1).unwrap()[0].1, "list-rollback");
+
+    // Une autre version arrive : installée normalement.
+    http.serve(200, list(260), None);
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed {
+            rules: 260,
+            previous_rules: 200,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn retour_arriere_sur_une_liste_retiree_puis_remise() {
+    // Sans version en service, une version autrefois annulée s'installe :
+    // une liste ne reste jamais vide à cause de son historique.
+    let http = Http::start();
+    let mut env = Env::new("rollback-vide", &http.url);
+    http.serve(200, list(200), None);
+    env.update(false);
+    http.serve(200, list(250), None);
+    env.update(false);
+    let source = env.store.list_source("pubs").unwrap().unwrap();
+    rollback(&mut env.store, &env.dir, &source, NOW + 1)
+        .unwrap()
+        .unwrap();
+    env.dir.remove("pubs").unwrap();
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed { rules: 250, .. }
+    ));
+}
+
+#[test]
+fn retour_arriere_clos_par_une_autre_version() {
+    // V1, V2, retour à V1, puis V3 : la source revient ensuite exactement à
+    // V2. Le retour arrière est clos depuis V3 : V2 s'installe.
+    let http = Http::start();
+    let mut env = Env::new("rollback-clos", &http.url);
+    http.serve(200, list(200), None);
+    env.update(false);
+    http.serve(200, list(250), None);
+    env.update(false);
+    let source = env.store.list_source("pubs").unwrap().unwrap();
+    rollback(&mut env.store, &env.dir, &source, NOW + 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(env.update(false), UpdateOutcome::Rejected(Rejection::RolledBack));
+
+    http.serve(200, list(260), None);
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed { rules: 260, .. }
+    ));
+    assert_eq!(env.store.list_source("pubs").unwrap().unwrap().last_error, None);
+    http.serve(200, list(250), None);
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed {
+            rules: 250,
+            previous_rules: 260,
+            ..
+        }
+    ));
+    assert_eq!(env.current_rules(), 250);
+
+    // Seule la version du dernier retour arrière est écartée : après un
+    // retour de V2 à V3, V2 revient bloquée, mais plus V1 ni V3.
+    let source = env.store.list_source("pubs").unwrap().unwrap();
+    rollback(&mut env.store, &env.dir, &source, NOW + 2)
+        .unwrap()
+        .unwrap();
+    assert_eq!(env.current_rules(), 260);
+    assert_eq!(env.update(false), UpdateOutcome::Rejected(Rejection::RolledBack));
+    http.serve(200, list(200), None);
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed { rules: 200, .. }
+    ));
+}
+
+#[test]
+fn version_annulee_verifiee_par_requete_conditionnelle() {
+    let http = Http::start();
+    let mut env = Env::new("rollback-etag", &http.url);
+    http.serve(200, list(200), Some("\"v1\""));
+    env.update(false);
+    http.serve(200, list(250), Some("\"v2\""));
+    env.update(false);
+    let source = env.store.list_source("pubs").unwrap().unwrap();
+    rollback(&mut env.store, &env.dir, &source, NOW + 1)
+        .unwrap()
+        .unwrap();
+
+    // Première vérification : V2 est téléchargée, écartée, et son étiquette
+    // est gardée.
+    assert_eq!(env.update(false), UpdateOutcome::Rejected(Rejection::RolledBack));
+    // La suivante est conditionnelle : le serveur répond 304 à l'étiquette
+    // de V2. Sans elle, il enverrait ce contenu-ci, qui serait installé.
+    http.serve(200, list(300), Some("\"v2\""));
+    assert_eq!(env.update(false), UpdateOutcome::Rejected(Rejection::RolledBack));
+    assert_eq!(env.current_rules(), 200);
+    assert!(
+        env.store
+            .list_source("pubs")
+            .unwrap()
+            .unwrap()
+            .last_error
+            .is_some(),
+        "le refus reste visible après une réponse 304"
+    );
+    assert_eq!(env.store.list_versions("pubs", 10).unwrap().len(), 3);
+
+    // Une autre version arrive : installée, le retour arrière est clos.
+    http.serve(200, list(300), Some("\"v3\""));
+    assert!(matches!(
+        env.update(false),
+        UpdateOutcome::Installed {
+            rules: 300,
+            previous_rules: 200,
+            ..
+        }
+    ));
+    let source = env.store.list_source("pubs").unwrap().unwrap();
+    assert_eq!(
+        (source.etag.as_deref(), source.last_error),
+        (Some("\"v3\""), None)
+    );
+    // Même étiquette : 304 ordinaire, « à jour ».
+    assert_eq!(env.update(false), UpdateOutcome::Unchanged);
 }
 
 #[test]
@@ -345,6 +491,10 @@ fn listes_signees() {
     http.serve_signed(list(10), None);
     assert!(matches!(env.update(false), UpdateOutcome::Failed(e) if e.contains("signature introuvable")));
     assert!(!env.dir.has_current("pubs"));
+    // Le refus est noté dans le journal de sécurité, comme une signature fausse.
+    let event = &env.store.security_events(1).unwrap()[0];
+    assert_eq!(event.1, "list-rejected");
+    assert!(event.2.contains("signature introuvable"), "{}", event.2);
 
     // Signée par une autre clé, ou pour un autre contenu : refusée.
     http.serve_signed(list(10), sign(&other, &list(10), 1_000));

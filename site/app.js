@@ -7,6 +7,18 @@
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
+  // Hauteur réelle de l'en-tête collant (encoche, bandeaux sur une ou deux
+  // lignes) : les ancres s'arrêtent dessous (scroll-padding-top, style.css).
+  const header = document.querySelector('header.top');
+  const measure = () => {
+    document.documentElement.style.setProperty('--header-height', `${Math.ceil(header.getBoundingClientRect().height)}px`);
+  };
+  if (header) {
+    measure();
+    if ('ResizeObserver' in window) new ResizeObserver(measure).observe(header);
+    else window.addEventListener('resize', measure);
+  }
+
   // Service worker et mises à jour : on propose de recharger, sans l'imposer.
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', async () => {
@@ -19,6 +31,12 @@
           if (!worker || !navigator.serviceWorker.controller) return;
           $('update').hidden = false;
           $('reload').onclick = () => {
+            // Déjà acceptée dans un autre onglet : la nouvelle version est
+            // active (ou s'active), aucun changement de maître ne viendra ici.
+            if (worker.state !== 'installed') {
+              window.location.reload();
+              return;
+            }
             accepted = true;
             worker.postMessage('skipWaiting');
           };

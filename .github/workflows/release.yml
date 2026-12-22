@@ -7,6 +7,14 @@ name: Publication
 #
 #   git tag v0.11.0 && git push origin v0.11.0
 #
+# Les passerelles installent la publication sans rien demander : rien n'est
+# publié sans que toute la CI (ci.yml) passe sur le commit étiqueté, essai
+# sous systemd compris. Les paquets publiés sont exactement ceux que la CI
+# a construits, puis ils sont signés. Seul le paquet amd64 y est installé
+# et essayé (démarrage, requêtes DNS, mise à jour, retrait) ; le paquet
+# arm64 n'y est que construit (glibc vérifiée) et passé à lintian, sans
+# être installé ni démarré.
+#
 # Exige la clé : secret ADZERO_SIGNING_KEY et clé publique keys/adzero.pub
 # (voir documentation/signatures.md). Sans elle, rien n'est publié : une
 # passerelle n'installe que ce qu'elle peut vérifier.
@@ -16,15 +24,15 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: publication
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Paquets signés et manifeste
+  check:
+    name: Version et clé
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,29 +44,47 @@ jobs:
           [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "étiquette $GITHUB_REF_NAME, version $version dans Cargo.toml"; exit 1; }
           [ -n "$ADZERO_SIGNING_KEY" ] || { echo "secret ADZERO_SIGNING_KEY absent : rien n'est publié"; exit 1; }
           [ -f keys/adzero.pub ] || { echo "keys/adzero.pub absent : rien n'est publié"; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-zigbuild
-      - name: Outils (zig, lintian, minisign)
+
+  ci:
+    name: CI
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Paquets signés et manifeste
+    needs: [check, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
         run: |
-          pip install ziglang
-          sudo apt-get update -q && sudo apt-get install -y -q lintian minisign
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # Les paquets essayés par la CI ci-dessus, et pas une nouvelle construction.
+      - uses: actions/download-artifact@v4
+        with:
+          name: adzero-deb
+          path: target/deb
+      - name: Outils (minisign)
+        run: sudo apt-get update -q && sudo apt-get install -y -q minisign
       - name: Paquets
         run: |
-          apps/gateway/debian/build.sh amd64
-          apps/gateway/debian/build.sh arm64
-          lintian --fail-on error target/deb/*.deb
-          # La clé publique est dans le paquet : la passerelle vérifiera les suivants.
-          dpkg-deb -c "target/deb/adzero_${VERSION}_amd64.deb" | grep -q usr/share/adzero/adzero.pub
+          for arch in amd64 arm64; do
+            deb="target/deb/adzero_${VERSION}_$arch.deb"
+            [ "$(dpkg-deb -f "$deb" Version)" = "$VERSION" ]
+            [ "$(dpkg-deb -f "$deb" Architecture)" = "$arch" ]
+            # La clé publique est dans le paquet : la passerelle vérifiera les suivants.
+            dpkg-deb -c "$deb" | grep -q usr/share/adzero/adzero.pub
+          done
+          # Le programme qui signe : celui du paquet amd64, essayé par la CI.
+          dpkg-deb -x "target/deb/adzero_${VERSION}_amd64.deb" "$RUNNER_TEMP/paquet"
       - name: Signatures et manifeste
         env:
           ADZERO_SIGNING_KEY: ${{ secrets.ADZERO_SIGNING_KEY }}
         run: |
-          bin=target/x86_64-unknown-linux-gnu/release/adzero
+          bin="$RUNNER_TEMP/paquet/usr/bin/adzero"
           key="$RUNNER_TEMP/signature.key"
           ( umask 077; printf '%s\n' "$ADZERO_SIGNING_KEY" > "$key" )
           cd target/deb
@@ -72,7 +98,7 @@ jobs:
           print(json.dumps({"version": version, "packages": packages}, indent=2))
           PY
           for f in adzero_"${VERSION}"_amd64.deb adzero_"${VERSION}"_arm64.deb latest.json; do
-            "../../$bin" signature sign "$f" --key "$key"
+            "$bin" signature sign "$f" --key "$key"
             minisign -Vm "$f" -p ../../keys/adzero.pub
           done
           rm -f "$key"

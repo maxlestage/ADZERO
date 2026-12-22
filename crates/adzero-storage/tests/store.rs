@@ -354,6 +354,59 @@ fn migration_depuis_le_schema_1() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Ouvre `path` depuis plusieurs fils au même instant : toutes les ouvertures
+/// réussissent et la base est au schéma courant.
+fn ouvertures_simultanees(path: &std::path::Path) {
+    let threads = 4;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(threads));
+    let handles: Vec<_> = (0..threads)
+        .map(|_| {
+            let barrier = barrier.clone();
+            let path = path.to_owned();
+            std::thread::spawn(move || {
+                barrier.wait();
+                Store::open(&path).map(|store| store.schema_version().unwrap())
+            })
+        })
+        .collect();
+    for handle in handles {
+        match handle.join().unwrap() {
+            Ok(version) => assert_eq!(version, SCHEMA_VERSION),
+            Err(e) => panic!("ouverture simultanée refusée : {e}"),
+        }
+    }
+}
+
+#[test]
+fn ouvertures_simultanees_base_neuve_et_ancienne() {
+    let dir = std::env::temp_dir().join(format!("adzero-test-race-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for round in 0..20 {
+        // Base neuve.
+        let path = dir.join(format!("neuve-{round}.db"));
+        ouvertures_simultanees(&path);
+
+        // Base au schéma 5 (avant `network_clients`), en WAL.
+        let path = dir.join(format!("v5-{round}.db"));
+        {
+            let conn = rusqlite_open(&path);
+            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+            for sql in [
+                include_str!("../migrations/0001_initial.sql"),
+                include_str!("../migrations/0002_device_address.sql"),
+                include_str!("../migrations/0003_list_sources.sql"),
+                include_str!("../migrations/0004_api_clients.sql"),
+                include_str!("../migrations/0005_list_signatures.sql"),
+            ] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 5).unwrap();
+        }
+        ouvertures_simultanees(&path);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn sources_de_listes_et_versions() {
     use adzero_rules::ListCategory;
@@ -480,6 +533,37 @@ fn appareils_vus_sur_le_reseau() {
         (Some("a4:5e:60:11:22:33"), Some("lgwebostv.lan"), Some(NOW + 120))
     );
     assert_eq!(c.device, None);
+
+    // La même adresse matérielle revue : rien ne change.
+    store
+        .set_network_client_details(tv, Some("a4:5e:60:11:22:33"), None, NOW + 130)
+        .unwrap();
+    let c = &store.network_clients().unwrap()[0];
+    assert_eq!(
+        (c.hostname.as_deref(), c.queries, c.first_seen),
+        (Some("lgwebostv.lan"), 15, NOW)
+    );
+
+    // Un autre appareil reprend l'adresse (bail DHCP réattribué) : le nom de
+    // l'ancien ne lui est pas donné, ses compteurs repartent de zéro.
+    store
+        .set_network_client_details(tv, Some("02:11:22:33:44:55"), None, NOW + 140)
+        .unwrap();
+    let c = &store.network_clients().unwrap()[0];
+    assert_eq!(
+        (c.mac.as_deref(), c.hostname.as_deref(), c.named_at),
+        (Some("02:11:22:33:44:55"), None, Some(NOW + 140))
+    );
+    assert_eq!((c.queries, c.first_seen), (0, c.last_seen));
+    store
+        .set_network_client_details(tv, Some("02:11:22:33:44:55"), Some("pixel.lan"), NOW + 150)
+        .unwrap();
+    store.record_network_clients(&[(tv, 3)], NOW + 160).unwrap();
+    let c = &store.network_clients().unwrap()[0];
+    assert_eq!(
+        (c.hostname.as_deref(), c.queries, c.first_seen),
+        (Some("pixel.lan"), 3, NOW + 60)
+    );
 
     // Déclaré à cette adresse : l'appareil est relié.
     let device = store

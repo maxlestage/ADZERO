@@ -30,6 +30,28 @@ final class ResolversTests: XCTestCase {
     }
 }
 
+final class NetworkChangeTests: XCTestCase {
+    func testRelitLesResolveursAChaqueNouveauReseau() {
+        var change = NetworkChange()
+        // Premier réseau : ses résolveurs ont été lus au démarrage.
+        XCTAssertFalse(change.update(satisfied: true, signature: "en0|192.168.1.1"))
+        XCTAssertFalse(change.update(satisfied: true, signature: "en0|192.168.1.1"))
+        // Du Wi-Fi de la maison à celui du bureau : mêmes interfaces, mais un
+        // passage par « aucun réseau ».
+        XCTAssertFalse(change.update(satisfied: false, signature: ""))
+        XCTAssertTrue(change.update(satisfied: true, signature: "en0|192.168.1.1"))
+        XCTAssertFalse(change.update(satisfied: true, signature: "en0|192.168.1.1"))
+        // Sans coupure, une autre passerelle ou d'autres interfaces suffisent.
+        XCTAssertTrue(change.update(satisfied: true, signature: "en0|10.0.0.1"))
+        XCTAssertTrue(change.update(satisfied: true, signature: "pdp_ip0|"))
+        XCTAssertFalse(change.update(satisfied: true, signature: "pdp_ip0|"))
+        // Réseau perdu juste après le démarrage : relu à son retour.
+        var early = NetworkChange()
+        XCTAssertFalse(early.update(satisfied: false, signature: ""))
+        XCTAssertTrue(early.update(satisfied: true, signature: "en0|10.0.0.1"))
+    }
+}
+
 final class DNSForwarderTests: XCTestCase {
     private func exchange(_ forwarder: DNSForwarder, _ servers: [String], accept: @escaping (Data) -> Data?) -> Data? {
         let done = expectation(description: "échange")

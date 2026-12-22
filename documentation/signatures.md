@@ -11,7 +11,7 @@ vérifier avec lui comme avec `adzero` (la CI vérifie les deux sens).
 | Quoi | Signé par | Vérifié par |
 |---|---|---|
 | Une liste de filtrage dont la source exige une clé | l'éditeur de la liste (`adzero signature sign` ou `minisign -S`) | la passerelle et les applications, à chaque mise à jour |
-| Les paquets Debian de la passerelle et leur manifeste (`latest.json`) | le workflow Publication, avec le secret `ADZERO_SIGNING_KEY` | la passerelle elle-même avant toute mise à jour automatique ([mises à jour](mises-a-jour.md)) ; l'administrateur avant `apt install` |
+| Les paquets Debian de la passerelle et leur manifeste (`latest.json`) | le workflow Publication seulement, avec le secret `ADZERO_SIGNING_KEY` (la clé d'ADZERO), et seulement les paquets que la CI vient de construire sur le commit étiqueté (le paquet `amd64` y est aussi installé et essayé) | la passerelle elle-même avant toute mise à jour automatique ([mises à jour](mises-a-jour.md)) ; l'administrateur avant `apt install` |
 
 Les applications iOS et Android sont signées par les magasins d'applications
 (App Store, Google Play) : rien à ajouter.
@@ -20,7 +20,9 @@ Les applications iOS et Android sont signées par les magasins d'applications
 
 - **Authenticité.** Une version sans signature valide de la bonne clé n'est
   pas installée : la version en service reste, le refus est noté dans le
-  journal de sécurité.
+  journal de sécurité (`list-rejected`). C'est aussi le cas quand la
+  signature est introuvable ; la mise à jour compte alors comme un échec
+  (une panne du miroir reste possible), pas comme un refus.
 - **Pas de rejeu.** La signature porte son heure (`timestamp:` du
   commentaire de confiance, signé). Une version signée plus tôt que celle en
   service est refusée : un miroir compromis ne peut pas remettre une
@@ -43,12 +45,25 @@ adzero signature keygen adzero        # adzero.key (secrète), adzero.pub
    dépôt GitHub (Settings → Secrets and variables → Actions).
 3. Garder une copie hors ligne de `adzero.key`, puis l'effacer de la machine.
 
-La clé secrète n'est pas chiffrée (pour la CI). Pour une clé protégée par
+La clé secrète n'est pas chiffrée (pour le workflow Publication, qui la lit
+dans le secret `ADZERO_SIGNING_KEY`). Pour une clé protégée par
 mot de passe, utiliser `minisign -G` et signer avec `minisign -S` : la
 vérification d'ADZERO l'accepte de la même façon.
 
-Sans le secret, la CI essaie toute la chaîne avec une clé jetable et ne
-publie pas ces signatures-là.
+Qui signe quoi :
+
+- **La CI** (`ci.yml`, à chaque envoi) n'utilise jamais `ADZERO_SIGNING_KEY`.
+  Elle essaie toute la chaîne de signature avec une clé jetable, puis efface
+  cette clé et ses signatures : l'artefact `adzero-deb` qu'elle produit
+  contient des paquets **non signés**, qu'aucune signature ne garantit.
+- **Le workflow Publication** (`release.yml`, sur une étiquette `v*`) est le
+  seul à lire le secret. Il lance d'abord toute la CI sur le commit
+  étiqueté ; si elle échoue, rien n'est signé ni publié. Il signe ensuite,
+  avec la clé d'ADZERO, les paquets mêmes que cette CI a construits (le
+  paquet `amd64` y est installé et essayé sous systemd, le paquet `arm64`
+  seulement construit et passé à lintian), puis `latest.json`.
+- Les paquets à vérifier avec `keys/adzero.pub` sont ceux des publications
+  GitHub (GitHub Releases), à côté de leurs fichiers `.minisig`.
 
 ## Signer une liste
 

@@ -62,8 +62,16 @@ pub const ESSENTIAL_DOMAINS: &[&str] = &[
     "nmcheck.gnome.org",
     "www.msftconnecttest.com",
     "www.msftncsi.com",
+    // Zones entières des sondes NCSI de Windows (`ipv6.msftconnecttest.com`,
+    // `dns.msftncsi.com`...) : elles ne servent qu'au test de connectivité.
+    "msftconnecttest.com",
+    "msftncsi.com",
+    "connectivity-check.ubuntu.com",
     "pool.ntp.org",
     "time.apple.com",
+    "time-ios.apple.com",
+    "time-macos.apple.com",
+    "time.android.com",
     "time.google.com",
     "time.windows.com",
 ];
@@ -330,6 +338,23 @@ mod tests {
         );
         assert!(!set.check(&d("0.fr.pool.ntp.org")).blocks());
         assert!(set.check(&d("ads.apple.com")).blocks());
+        // Non-régression : sondes et serveurs d'heure qui ne sont pas des
+        // sous-domaines des premières entrées (frères, autres zones).
+        let parents = rules("apple.com\nandroid.com\nmsftncsi.com\nmsftconnecttest.com\nubuntu.com\n");
+        for name in [
+            "time-ios.apple.com",
+            "time-macos.apple.com",
+            "time.android.com",
+            "ipv6.msftconnecttest.com",
+            "www.msftconnecttest.com",
+            "dns.msftncsi.com",
+            "www.msftncsi.com",
+            "connectivity-check.ubuntu.com",
+        ] {
+            assert!(!parents.check(&d(name)).blocks(), "{name}");
+        }
+        assert!(parents.check(&d("ads.ubuntu.com")).blocks());
+        assert!(parents.check(&d("ads.android.com")).blocks());
         for name in ESSENTIAL_DOMAINS {
             assert!(Domain::parse(name).is_ok(), "{name}");
         }

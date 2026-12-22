@@ -6,15 +6,19 @@ appareils, bloque les domaines publicitaires et les traqueurs, et transmet
 le reste au résolveur amont.
 
 Matériel : n'importe quelle machine Linux allumée en permanence (mini-PC,
-Raspberry Pi, NAS, serveur domestique). Avec 200 000 domaines bloqués, le
-service occupe environ 35 Mo de mémoire.
+Raspberry Pi, NAS, serveur domestique). Avec tout le catalogue des listes
+recommandées (environ 386 000 domaines bloqués), le service occupe environ
+50 Mo de mémoire (53 Mo au plus fort).
 
 ## Installation par paquet (Debian, Ubuntu, Raspberry Pi OS)
 
 Paquets `amd64` (mini-PC, NAS) et `arm64` (Raspberry Pi 3, 4 et 5 avec un
 système 64 bits) ; il faut Debian 11, Ubuntu 20.04, Raspberry Pi OS bullseye
-ou plus récent. Les paquets sont produits par la CI (artefact
-`adzero-deb`), ou localement :
+ou plus récent. Les paquets publiés et signés sont sur
+[GitHub Releases](https://github.com/maxlestage/ADZERO/releases), avec leur
+signature (`.minisig`). La CI produit aussi des paquets d'essai (artefact
+`adzero-deb`), **non signés** : la clé des publications ne signe que ce
+que le workflow Publication publie. On peut aussi les construire localement :
 
 ```sh
 pip install ziglang && cargo install cargo-zigbuild
@@ -22,7 +26,7 @@ rustup target add aarch64-unknown-linux-gnu
 apps/gateway/debian/build.sh arm64          # ou amd64 → target/deb/
 ```
 
-Vérifier la signature du paquet (voir
+Vérifier la signature d'un paquet publié (voir
 [signatures](../../documentation/signatures.md)), puis l'installer sur la
 passerelle :
 
@@ -42,7 +46,8 @@ Le paquet crée l'utilisateur `adzero` et `/var/lib/adzero`, installe le
 service sans le démarrer (il faut d'abord un résolveur amont), active la
 [mise à jour automatique](../../documentation/mises-a-jour.md) du logiciel,
 et redémarre le service lors d'une mise à jour. `apt remove` garde la base et la
-configuration ; `apt purge` les efface.
+configuration ; `apt purge` les efface, et le service n'est plus démarré
+au démarrage de la machine.
 
 ## Installation depuis les sources (systemd)
 
@@ -142,8 +147,15 @@ après avoir écrit les dernières détections.
 La CI installe le paquet sur une machine Ubuntu avec systemd, démarre le
 service, vérifie un blocage, une réponse transmise, l'API, le centre de
 contrôle en HTTPS (vérifié par curl avec l'autorité téléchargée) et
-l'appairage, l'arrêt propre puis la purge. Le service n'a pas encore tourné sur la passerelle de
-référence (Raspberry Pi) : le binaire `arm64` n'est testé qu'en émulation.
+l'appairage, la mise à jour automatique (paquet falsifié refusé ; nouvelle
+version installée sans question, configuration modifiée gardée), le
+retrait pendant une mise à jour, l'arrêt propre puis la purge. Ces essais
+portent sur le paquet `amd64` seulement : le paquet `arm64` est construit
+(version de glibc vérifiée) et passé à lintian, mais ni installé ni
+démarré par la CI. Une publication n'a lieu que si tout cela passe, et
+publie les paquets mêmes que la CI a construits. Le service n'a pas encore
+tourné sur la passerelle de référence (Raspberry Pi) : le binaire `arm64`
+n'a été essayé qu'en émulation, hors de la CI.
 
 ## API locale
 
@@ -195,7 +207,13 @@ Installé par paquet, ADZERO se met à jour **seul**, chaque jour, sans rien
 demander : `adzero-upgrade.timer` cherche une nouvelle version publiée,
 vérifie sa signature et l'installe ; le service redémarre et le journal de
 sécurité le note. `ADZERO_AUTO_UPGRADE=0` dans `/etc/adzero/adzero.env` la
-coupe ; `sudo adzero upgrade --check` dit s'il y a une nouvelle version.
+coupe, pour le minuteur comme pour `sudo adzero upgrade` ; installer
+quand même la dernière version : `sudo adzero upgrade --auto 1`.
+`sudo adzero upgrade --check` dit s'il y a une nouvelle version (avec les
+réglages de `/etc/adzero/adzero.env`, comme le minuteur).
+Une nouvelle version ne remplace jamais un `/etc/adzero/adzero.env`
+modifié : son modèle est posé à côté, dans
+`/etc/adzero/adzero.env.dpkg-dist`.
 Détails : [mises à jour](../../documentation/mises-a-jour.md).
 
 À la main : `sudo apt install ./adzero_<version>_<arch>.deb`. Depuis les

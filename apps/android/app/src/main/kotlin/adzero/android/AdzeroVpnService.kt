@@ -19,7 +19,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramSocket
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -33,10 +32,14 @@ import java.util.concurrent.TimeUnit
 class AdzeroVpnService : VpnService() {
     private var tunnel: ParcelFileDescriptor? = null
     private var reader: Thread? = null
-    private var forwarders: ExecutorService? = null
+    private var forwarders: ForwardQueue? = null
     private var scheduler: ScheduledExecutorService? = null
+    private var updater: ScheduledExecutorService? = null
     private var callback: ConnectivityManager.NetworkCallback? = null
     private val upstream = UpstreamServers()
+
+    @Volatile
+    private var lockdownLogged = false
 
     @Volatile
     private var network: Network? = null
@@ -104,13 +107,28 @@ class AdzeroVpnService : VpnService() {
         }
         tunnel = descriptor
         running = true
-        val pool = Executors.newFixedThreadPool(FORWARDERS).also { forwarders = it }
-        reader = Thread({ readLoop(engine, descriptor, pool) }, "adzero-tunnel").apply { start() }
+        // « Bloquer les connexions sans VPN » : Android coupe tout ce qui ne
+        // passe pas par le tunnel, c'est-à-dire tout sauf le DNS. Le tunnel
+        // démarre quand même (sans lui, rien ne passerait non plus) et l'écran
+        // demande de désactiver l'option. L'option peut être cochée tunnel
+        // établi (Android ne relance pas alors le service) : elle est relue à
+        // chaque question, jamais retenue.
+        lockdownProbe = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && isLockdownEnabled }
+        lockdownLogged = false
+        checkLockdown()
+        val queue = ForwardQueue(FORWARDERS, BACKLOG, STALE_MS).also { forwarders = it }
+        reader = Thread({ readLoop(engine, descriptor, queue) }, "adzero-tunnel").apply { start() }
         scheduler = Executors.newSingleThreadScheduledExecutor().apply {
             scheduleWithFixedDelay(
-                { runCatching { engine.maintain() }.onFailure { Log.w(TAG, "maintenance", it) } },
+                {
+                    runCatching { engine.maintain() }.onFailure { Log.w(TAG, "maintenance", it) }
+                    checkLockdown()
+                },
                 Tunnel.MAINTENANCE_SECONDS, Tunnel.MAINTENANCE_SECONDS, TimeUnit.SECONDS,
             )
+        }
+        // Un fil à part : un téléchargement lent ne retarde jamais la maintenance.
+        updater = Executors.newSingleThreadScheduledExecutor().apply {
             scheduleWithFixedDelay(
                 { updateLists(engine) },
                 1, Tunnel.UPDATE_HOURS * 60, TimeUnit.MINUTES,
@@ -123,8 +141,10 @@ class AdzeroVpnService : VpnService() {
     private fun stopTunnel() {
         val descriptor = tunnel ?: return
         running = false
+        lockdownProbe = null
         tunnel = null
         scheduler?.shutdownNow()
+        updater?.shutdownNow()
         unwatchNetwork()
         try {
             descriptor.close()
@@ -135,7 +155,14 @@ class AdzeroVpnService : VpnService() {
         runCatching { (application as AdzeroApplication).engine()?.flush() }
     }
 
-    private fun readLoop(engine: Engine, descriptor: ParcelFileDescriptor, pool: ExecutorService) {
+    /** Journalise « Bloquer les connexions sans VPN » dès qu'il apparaît (au démarrage ou tunnel établi). */
+    private fun checkLockdown() {
+        val active = lockdown
+        if (active && !lockdownLogged) Log.w(TAG, "« Bloquer les connexions sans VPN » est activé : seul le DNS passe")
+        lockdownLogged = active
+    }
+
+    private fun readLoop(engine: Engine, descriptor: ParcelFileDescriptor, queue: ForwardQueue) {
         val input = FileInputStream(descriptor.fileDescriptor)
         val output = FileOutputStream(descriptor.fileDescriptor)
         val buffer = ByteArray(MAX_PACKET)
@@ -148,10 +175,17 @@ class AdzeroVpnService : VpnService() {
             if (n <= 0) continue
             when (val verdict = engine.handlePacket(buffer.copyOf(n))) {
                 is PacketVerdict.Respond -> write(output, verdict.packet)
-                is PacketVerdict.Forward -> try {
-                    pool.execute { forward(verdict.query, output) }
-                } catch (_: java.util.concurrent.RejectedExecutionException) {
-                    verdict.query.close()
+                is PacketVerdict.Forward -> {
+                    val query = verdict.query
+                    if (!queue.submit(task = { forward(query, output) }, stale = { query.close() })) {
+                        // File pleine (résolveur lent) : SERVFAIL aussitôt plutôt
+                        // qu'une attente sans fin ; à l'arrêt, rien.
+                        if (queue.isShutdown) {
+                            query.close()
+                        } else {
+                            query.use { q -> q.servfail()?.let { p -> write(output, p) } }
+                        }
+                    }
                 }
                 else -> {}
             }
@@ -222,11 +256,30 @@ class AdzeroVpnService : VpnService() {
         const val ACTION_STOP = "adzero.android.STOP"
         private const val TAG = "adzero"
         private const val FORWARDERS = 8
+
+        /** Requêtes en attente de transmission, au plus. */
+        private const val BACKLOG = 256
+
+        /** Au-delà, une requête en file n'est plus transmise : son client a déjà réessayé. */
+        private const val STALE_MS = 3_000L
         private const val MAX_PACKET = 32_767
 
         /** Vrai tant que le tunnel est établi. */
         @Volatile
         var running: Boolean = false
             private set
+
+        /** Interroge le service en marche ; nul tant que le tunnel n'est pas établi. */
+        @Volatile
+        private var lockdownProbe: (() -> Boolean)? = null
+
+        /**
+         * Vrai si le tunnel tourne avec « Bloquer les connexions sans VPN »
+         * (Android 10 et plus récent). Relu auprès du système à chaque appel,
+         * car l'option peut être cochée pendant que le tunnel tourne. Appel au
+         * système : à faire hors du fil d'interface.
+         */
+        val lockdown: Boolean
+            get() = lockdownProbe?.let { probe -> runCatching { probe() }.getOrDefault(false) } ?: false
     }
 }
