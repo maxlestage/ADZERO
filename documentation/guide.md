@@ -117,8 +117,8 @@ déblocage d'un site, diagnostic. Installation : voir
 Le profil installé sur l'iPhone fait confiance à l'autorité de la
 passerelle, limitée aux adresses du réseau local. Si le centre de contrôle
 a été activé avant ADZERO 0.14.0, son autorité n'a pas les protections
-ajoutées depuis (autorité réservée aux serveurs : elle ne peut signer ni
-courriel ni logiciel). Pour les lui donner :
+ajoutées depuis (autorité réservée aux serveurs TLS, qui ne peut pas
+signer de certificat de courriel). Pour les lui donner :
 
 1. sur la passerelle : `sudo rm -r /var/lib/adzero/control/` puis
    `sudo systemctl restart adzero` ;

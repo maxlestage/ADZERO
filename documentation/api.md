@@ -29,7 +29,11 @@ applications. Deux façons de la servir, éteintes par défaut :
   pas garantir un site d'Internet, même si sa clé était volée. Son
   certificat porte aussi l'usage étendu `serverAuth` seul, et sa contrainte
   de noms n'admet aucune adresse de courriel réelle (sous-arbre `rfc822Name`
-  « invalid ») : sa clé ne peut signer ni courriel ni logiciel. Ces deux
+  « invalid ») : un certificat de courriel émis avec sa clé est refusé, et
+  l'usage étendu limite l'autorité à TLS chez les vérificateurs qui
+  l'appliquent aux autorités (pas OpenSSL pour la signature de logiciel ;
+  sur iPhone et iPad, une autorité installée par profil n'est de toute façon
+  approuvée que pour TLS). Ces deux
   protections ne valent que pour une autorité créée par ADZERO 0.14.0 ou
   plus récent (l'autorité naît au premier démarrage du centre de
   contrôle) ; une autorité plus ancienne est gardée telle quelle. Pour la

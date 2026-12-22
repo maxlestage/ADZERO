@@ -44,8 +44,9 @@ puis chaque correctif relu ; deux tours de suites.
     409 si une mise à jour de la même liste est en cours) ;
   - échéance de 30 s par requête, y compris en TLS ; 16 connexions au plus
     par adresse sur le réseau ;
-  - autorité réservée aux serveurs TLS (ni courriel ni logiciel) pour une
-    autorité créée à partir de cette version ; port en clair limité à la
+  - autorité réservée aux serveurs TLS (usage étendu `serverAuth`, aucun
+    certificat de courriel possible) pour une autorité créée à partir de
+    cette version ; port en clair limité à la
     page d'installation (308 vers HTTPS sinon) ;
   - nouvelle version de la page avec ses propres fichiers (cache), textes
     et interrupteurs justes.

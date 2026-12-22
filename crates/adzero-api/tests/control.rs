@@ -238,8 +238,10 @@ fn autorite_limitee_au_reseau_local() {
 }
 
 /// OpenSSL (celui de curl) accepte l'autorité pour un serveur du réseau
-/// local, mais refuse un certificat de courriel ou de signature de logiciel
-/// émis avec sa clé. Sauté si `openssl` n'est pas installé.
+/// local, mais refuse un certificat de courriel émis avec sa clé (contrainte
+/// de noms). La signature de logiciel n'est pas vérifiée ici : OpenSSL 3.2 et
+/// plus récents n'appliquent pas l'usage étendu de l'autorité à ce cas (voir
+/// `certs.rs`). Sauté si `openssl` n'est pas installé.
 #[test]
 fn autorite_reservee_aux_serveurs_tls_selon_openssl() {
     use rcgen::{
@@ -283,8 +285,8 @@ fn autorite_reservee_aux_serveurs_tls_selon_openssl() {
         &["-purpose", "sslserver", "-verify_ip", "192.168.1.10"]
     ));
 
-    // Avec la clé de l'autorité : un certificat de courriel et un de
-    // signature de logiciel, pour des usages que l'autorité ne couvre pas.
+    // Avec la clé de l'autorité : un certificat de courriel, pour un usage que
+    // l'autorité ne couvre pas.
     let key = KeyPair::from_pem(&std::fs::read_to_string(dir.join("ca-key.pem")).unwrap()).unwrap();
     let mut ca_params = CertificateParams::default();
     ca_params
@@ -315,11 +317,6 @@ fn autorite_reservee_aux_serveurs_tls_selon_openssl() {
     assert!(
         !verify(&mail, &["-purpose", "smimesign"]),
         "courriel signé accepté"
-    );
-    let code = issue(ExtendedKeyUsagePurpose::CodeSigning, None, "code.pem");
-    assert!(
-        !verify(&code, &["-purpose", "codesign"]),
-        "logiciel signé accepté"
     );
 }
 

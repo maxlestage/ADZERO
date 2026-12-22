@@ -129,9 +129,12 @@ un service en ligne : rien ne quitte le réseau de la maison (D1).
   (rustls, OpenSSL) sont testés par la CI.
 - **Une autorité réservée aux serveurs TLS.** Son certificat porte l'usage
   étendu `serverAuth` seul, et sa contrainte de noms n'admet aucune adresse
-  de courriel réelle : sa clé ne peut signer ni un courriel (S/MIME) ni un
-  logiciel pour un vérificateur qui applique ces extensions (OpenSSL le
-  refuse, essai à l'appui). Seule une autorité créée par ADZERO 0.14.0 ou
+  de courriel réelle : un certificat de courriel (S/MIME) émis avec sa clé
+  est refusé (OpenSSL, essai à l'appui). L'usage étendu ne protège contre la
+  signature de logiciel que chez les vérificateurs qui l'appliquent aux
+  autorités (OpenSSL 3.2 et plus récents ne le font pas) ; sur iPhone et
+  iPad, une autorité installée par profil n'est approuvée que pour TLS,
+  jamais pour signer une application. Seule une autorité créée par ADZERO 0.14.0 ou
   plus récent porte ces deux protections ; une autorité plus ancienne reste
   en service telle quelle. Pour les lui donner, il faut la recréer et
   remplacer le profil sur chaque appareil, ancien profil supprimé d'abord

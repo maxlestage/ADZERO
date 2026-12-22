@@ -9,11 +9,15 @@
 //! un site public auprès d'un appareil qui lui fait confiance.
 //!
 //! L'autorité ne sert qu'à l'authentification de serveurs TLS : son
-//! certificat porte l'usage étendu `serverAuth` seul (les vérificateurs
-//! d'Apple, de Windows, de Mozilla et d'OpenSSL l'appliquent à toute la
-//! chaîne), et sa contrainte de noms n'admet aucune adresse de courriel
-//! réelle (sous-arbre `rfc822Name` « invalid »). Sa clé ne permet donc pas
-//! non plus de signer un courriel (S/MIME) ou un logiciel. Une autorité créée
+//! certificat porte l'usage étendu `serverAuth` seul, et sa contrainte de
+//! noms n'admet aucune adresse de courriel réelle (sous-arbre `rfc822Name`
+//! « invalid »). Un certificat de courriel (S/MIME) émis avec sa clé est donc
+//! refusé (contrainte de noms). L'usage étendu ne restreint la chaîne que
+//! chez les vérificateurs qui l'appliquent aux autorités : OpenSSL le fait
+//! pour TLS, mais pas pour la signature de logiciel (OpenSSL 3.2 et plus
+//! récents l'acceptent). Sur iPhone et iPad, une autorité installée par
+//! profil n'est approuvée que pour TLS, jamais pour signer une application.
+//! Une autorité créée
 //! par une version précédente d'ADZERO n'a pas ces deux protections : elle
 //! reste en service (les appareils qui lui font confiance la gardent) ; la
 //! recréer (effacer son dossier, puis réinstaller le profil sur chaque
@@ -462,8 +466,8 @@ mod tests {
         der.windows(needle.len()).any(|w| w == needle)
     }
 
-    /// L'autorité ne vaut que pour l'authentification de serveurs TLS : ni
-    /// courriel (S/MIME), ni signature de logiciel, même avec sa clé.
+    /// L'autorité porte l'usage étendu `serverAuth` seul et une contrainte de
+    /// noms sans adresse de courriel réelle.
     #[test]
     fn autorite_reservee_aux_serveurs_tls() {
         let dir = std::env::temp_dir().join(format!("adzero-certs-{}-eku", std::process::id()));
