@@ -28,7 +28,7 @@ Tout ce que la CI exécute doit passer avant de terminer.
 | `apps/gateway` | service systemd, mise à jour automatique (`adzero-upgrade.timer`), configuration, paquet Debian (`debian/build.sh`), testés sous systemd par la CI (mise à jour comprise) |
 | `apps/android` | application Android et Android TV (`VpnService` DNS seul, Gradle, sans AndroidX) ; aucune décision en Kotlin |
 | `apps/ios` | application iOS et iPadOS (Network Extension DNS seul) : projet XcodeGen (`generate.sh`), `AdzeroKit` (paquet Swift testé par `swift test`) ; aucune décision en Swift |
-| `site/` | site public en PWA (HTML, CSS, un script et un service worker, aucune ressource extérieure), publié sur GitHub Pages par `.github/workflows/pages.yml` ; `site/build.sh` le construit et le vérifie, `site/test.js` l'essaie dans Chromium |
+| `site/` | site public en PWA (HTML, CSS, un script et un service worker, aucune ressource extérieure ; pied de page commun dans `pied.html`), publié sur GitHub Pages par `.github/workflows/pages.yml` ; `site/build.sh` le construit et le vérifie, `site/test.js` l'essaie dans Chromium |
 | `design/` | `render.js` : génère les icônes, écrans de démarrage, carte de partage et captures (Playwright) |
 | `fuzz/` | fuzzing (cargo-fuzz) des entrées venues du réseau : DNS, tunnel, listes, HTTP, moteur mobile ; graines dans `seeds/` ; voir `fuzz/README.md` |
 | `keys/` | clés **publiques** seulement (`adzero.pub`) |

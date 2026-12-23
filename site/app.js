@@ -65,29 +65,33 @@
   }
 
   // Installation : invite du navigateur (Android, ordinateur), explication sur iPhone et iPad.
+  // Deux boutons au plus : en haut de l'accueil et dans le pied de chaque page.
   let prompt = null;
+  const installers = document.querySelectorAll('[data-install]');
+  const showInstallers = (yes) => installers.forEach((button) => { button.hidden = !yes; });
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     prompt = event;
-    $('install').hidden = false;
+    showInstallers(true);
   });
-  $('install').addEventListener('click', async () => {
+  installers.forEach((button) => button.addEventListener('click', async () => {
     if (!prompt) return;
     prompt.prompt();
     await prompt.userChoice.catch(() => null);
     prompt = null;
-    $('install').hidden = true;
-  });
+    showInstallers(false);
+  }));
+  const iosInstall = $('ios-install'); // sur l'accueil seulement
   window.addEventListener('appinstalled', () => {
-    $('install').hidden = true;
-    $('ios-install').hidden = true;
+    showInstallers(false);
+    if (iosInstall) iosInstall.hidden = true;
   });
-  if (ios && !standalone) $('ios-install').hidden = false;
+  if (ios && !standalone && iosInstall) iosInstall.hidden = false;
 
-  // Partage : feuille de partage du système, sinon copie du lien.
+  // Partage : feuille de partage du système, sinon copie du lien (sur l'accueil).
   const share = $('share');
-  share.hidden = false;
-  share.addEventListener('click', async () => {
+  if (share) share.hidden = false;
+  share?.addEventListener('click', async () => {
     const data = {
       title: 'ADZERO',
       text: 'Moins de publicités et de traqueurs, sans tricher : local, sans compte, aucune donnée de visionnage.',

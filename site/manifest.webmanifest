@@ -1,5 +1,5 @@
 {
-  "id": "./",
+  "id": "{{BASE_PATH}}",
   "name": "ADZERO — moins de publicités, sans tricher",
   "short_name": "ADZERO",
   "description": "Bloque les publicités et traqueurs identifiables sur votre réseau grâce à une passerelle locale ; applications iPhone, iPad et Android en test. Local, sans compte, aucune donnée de visionnage.",

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Mentions légales et confidentialité — ADZERO</title>
+<meta name="description" content="Qui publie le site d’ADZERO, qui l’héberge, sa licence, et ce qu’il garde sur votre appareil : ni cookie, ni traceur, ni compte.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e6edf5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+<link rel="canonical" href="{{SITE_URL}}/mentions-legales.html">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ADZERO">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+<header class="top">
+  <div class="banner" id="update" role="status" hidden>Une nouvelle version du site est prête.
+    <button type="button" class="button small" id="reload">Recharger</button></div>
+  <div class="banner muted" id="offline" role="status" hidden>Hors ligne : vous consultez la version enregistrée.</div>
+  <div class="wrap bar">
+    <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28"> ADZERO</a>
+    <nav aria-label="Sections">
+      <a href="{{HOME}}#fonctionnement">Fonctionnement</a>
+      <a href="{{HOME}}#promesses">Promesses</a>
+      <a href="{{HOME}}#appareils">Appareils</a>
+      <a href="{{HOME}}#questions">Questions</a>
+    </nav>
+  </div>
+</header>
+
+<main id="contenu">
+  <section class="hero small">
+    <div class="wrap">
+      <h1>Mentions légales et confidentialité</h1>
+      <p class="lead">Qui publie ce site, et ce qu’il fait, ou ne fait pas, avec vos données.</p>
+    </div>
+  </section>
+
+  <div class="wrap legal">
+    <section class="card">
+      <h2>Éditeur</h2>
+      <p>Maxime Nathan Lestage conçoit, développe et publie ce site et le logiciel ADZERO.</p>
+    </section>
+    <section class="card">
+      <h2>Contact</h2>
+      <p>Une question, une erreur à signaler&nbsp;? Écrivez sur la
+        <a href="https://github.com/maxlestage/ADZERO/issues">page des signalements du projet</a>, sur GitHub.
+        Ces messages sont publics&nbsp;: n’y mettez aucune donnée personnelle.</p>
+    </section>
+    <section class="card">
+      <h2>Hébergement</h2>
+      <p>GitHub Pages<br>GitHub, Inc.<br>88 Colin P. Kelly Jr. Street<br>San Francisco, CA 94107, États-Unis</p>
+    </section>
+    <section class="card" id="licence">
+      <h2>Licence</h2>
+      <p>ADZERO est un logiciel propriétaire&nbsp;: tous droits réservés. Il est interdit de le copier ou de le
+        réutiliser sans l’autorisation écrite de son auteur. Le texte complet est dans la
+        <a href="https://github.com/maxlestage/ADZERO/blob/master/LICENSE">licence</a>.</p>
+    </section>
+    <section class="card wide" id="confidentialite">
+      <h2>Confidentialité du site</h2>
+      <ul>
+        <li><strong>Ni cookie, ni traceur, ni compte, ni formulaire.</strong> Le site ne vous demande rien et ne mesure pas vos visites.</li>
+        <li><strong>Sur votre appareil</strong>, le navigateur garde une copie des pages et des images du site, pour les lire hors ligne. Elle ne contient rien sur vous. Vous pouvez l’effacer dans les réglages du navigateur, avec les données du site.</li>
+        <li><strong>Aucune ressource extérieure.</strong> Les polices sont celles de votre appareil, et tout le reste vient du site.</li>
+        <li><strong>L’hébergeur, GitHub</strong>, reçoit la demande de votre navigateur, donc votre adresse IP, comme pour tout site. Il l’explique dans sa <a href="https://docs.github.com/fr/site-policy/privacy-policies/github-general-privacy-statement">déclaration de confidentialité</a>.</li>
+        <li><strong>Les liens vers GitHub</strong> et vers les autres sites de l’auteur ne s’ouvrent que si vous les touchez.</li>
+      </ul>
+      <p>Pour le logiciel ADZERO lui-même, lisez la rubrique <a href="{{HOME}}#vie-privee">Vie privée</a> de l’accueil.</p>
+    </section>
+  </div>
+</main>
+
+{{FOOTER}}
+</body>
+</html>

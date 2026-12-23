@@ -3,9 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Hors ligne — ADZERO</title>
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f141b" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ADZERO">
+<link rel="manifest" href="{{BASE_PATH}}manifest.webmanifest">
+<link rel="apple-touch-icon" href="{{BASE_PATH}}icons/apple-touch-icon.png">
 <link rel="icon" href="{{BASE_PATH}}favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="{{BASE_PATH}}style.css">
 </head>
@@ -16,5 +23,7 @@
   <p>Cette page n’a pas encore été enregistrée sur l’appareil. Reconnectez-vous pour la charger&nbsp;; l’accueil d’ADZERO, lui, reste lisible hors ligne.</p>
   <p><a href="{{BASE_PATH}}">Retour à l’accueil</a></p>
 </main>
+
+{{FOOTER}}
 </body>
 </html>

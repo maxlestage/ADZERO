@@ -22,9 +22,14 @@ base_path=$(printf '%s\n' "$site_url" | sed -E 's|^https?://[^/]*||')/
 version=$(sed -n 's/^version = "\([0-9.]*\)"/\1/p' "$root/Cargo.toml" | head -1)
 rm -rf "$out"
 mkdir -p "$out/icons"
-for f in index.html 404.html offline.html style.css app.js manifest.webmanifest favicon.svg; do
-    sed -e "s/{{VERSION}}/$version/g" -e "s|{{SITE_URL}}|$site_url|g" -e "s|{{BASE_PATH}}|$base_path|g" \
-        "$root/site/$f" > "$out/$f"
+# Le pied de page (pied.html) est le même sur toutes les pages. {{HOME}} mène aux
+# sections de l'accueil : rien sur l'accueil (simple ancre), son chemin ailleurs.
+for f in index.html mentions-legales.html 404.html offline.html style.css app.js manifest.webmanifest favicon.svg; do
+    home=$base_path
+    [ "$f" != index.html ] || home=
+    sed -e "/^{{FOOTER}}$/{" -e "r $root/site/pied.html" -e "d" -e "}" "$root/site/$f" \
+        | sed -e "s|{{HOME}}|$home|g" -e "s/{{VERSION}}/$version/g" -e "s|{{SITE_URL}}|$site_url|g" -e "s|{{BASE_PATH}}|$base_path|g" \
+        > "$out/$f"
 done
 cp "$root"/site/icons/*.png "$out/icons/"
 # Le cache change dès qu'un fichier change : le service worker se met à jour.
@@ -39,10 +44,20 @@ fail() { echo "site : $*" >&2; exit 1; }
     || fail "ressource extérieure"
 ! grep -nE 'url\((https?:)?//|@import' "$out/style.css" || fail "ressource extérieure dans la feuille de style"
 ! grep -nE "(fetch|import|importScripts)\(['\"]https?:" "$out"/*.js || fail "ressource extérieure dans un script"
-# Chaque ancre interne mène à une section.
-for id in $(grep -o 'href="#[^"]*"' "$out/index.html" | sed 's/href="#\(.*\)"/\1/' | sort -u); do
-    grep -q "id=\"$id\"" "$out/index.html" || fail "ancre #$id sans section"
+# Chaque ancre mène à une section, sur la même page ou sur une autre. « #top »,
+# sans élément de ce nom, est le haut de la page pour le navigateur.
+for page in "$out"/*.html; do
+    for link in $(grep -oE "href=\"($base_path[a-z0-9.-]*)?#[^\"]*\"" "$page" | sed 's/href="\(.*\)"/\1/' | sort -u); do
+        id=${link#*#}
+        case ${link%%#*} in
+            '') target=$page ;;
+            "$base_path") target=$out/index.html ;;
+            *) target=$out/${link#"$base_path"}; target=${target%%#*} ;;
+        esac
+        [ "$id" = top ] || grep -q "id=\"$id\"" "$target" || fail "ancre $link sans section ($page)"
+    done
 done
+! grep -n 'id="top"' "$out"/*.html || fail "id=\"top\" : « #top » ne mènerait plus en haut de la page"
 # Chaque fichier cité (pages, manifeste, service worker) existe.
 python3 - "$out" "$base_path" <<'PY' || fail "manifeste ou fichier cité absent"
 import json, os, re, sys
@@ -50,7 +65,7 @@ out, base = sys.argv[1], sys.argv[2]
 manifest = json.load(open(os.path.join(out, "manifest.webmanifest")))
 cited = [i["src"] for i in manifest["icons"] + manifest["screenshots"]]
 cited += [i["src"] for s in manifest["shortcuts"] for i in s.get("icons", [])]
-for page in ("index.html", "offline.html", "404.html"):
+for page in ("index.html", "mentions-legales.html", "offline.html", "404.html"):
     cited += re.findall(r'(?:src|href)="((?:icons/|[a-z0-9-]+\.)[^"#:]*)"', open(os.path.join(out, page)).read())
     # Chemins absolus : tous sous le chemin de SITE_URL.
     for link in re.findall(r'(?:src|href)="(/[^"#]*)"', open(os.path.join(out, page)).read()):

@@ -73,10 +73,10 @@ a:focus-visible, summary:focus-visible, .table:focus-visible {
 }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; letter-spacing: .04em; color: var(--text); text-decoration: none; }
-nav { display: flex; gap: 6px; flex-wrap: wrap; }
-nav a { color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 15px; }
-nav a:hover { color: var(--text); background: var(--brand-soft); }
-@media (max-width: 640px) { nav { display: none; } }
+.bar nav { display: flex; gap: 6px; flex-wrap: wrap; }
+.bar nav a { color: var(--muted); text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 15px; }
+.bar nav a:hover { color: var(--text); background: var(--brand-soft); }
+@media (max-width: 640px) { .bar nav { display: none; } }
 
 .hero { padding: 72px 0 56px; background: linear-gradient(180deg, var(--brand-soft), transparent); }
 .badge {
@@ -147,9 +147,58 @@ summary::after { content: "+"; color: var(--muted); font-weight: 400; font-size:
 details[open] summary::after { content: "−"; }
 details p { margin: 0; padding: 0 20px 18px; color: var(--muted); }
 
-.foot { margin-top: 64px; padding: 28px 0 40px; border-top: 1px solid var(--line); color: var(--muted); font-size: 15px; }
-.foot p { margin: 4px 0; }
 .lost { padding: 96px 0; }
+
+/* Mentions légales : des fiches, deux par ligne quand il y a la place. */
+.hero.small { padding: 56px 0 24px; }
+.hero.small .lead { margin: 0; }
+.legal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+.legal h2 { font-size: 21px; margin: 0 0 8px; }
+.legal p { margin: 0; color: var(--muted); }
+.legal strong { color: var(--text); }
+.legal .wide { grid-column: 1 / -1; }
+.legal .wide ul { margin-bottom: 16px; }
+.legal .wide li { padding-left: 0; color: var(--muted); }
+
+/* Pied de page : le dégradé de l'accueil, retourné, referme la page. */
+.foot { margin-top: 72px; border-top: 1px solid var(--line); background: linear-gradient(0deg, var(--brand-soft), var(--surface)); color: var(--muted); font-size: 15px; }
+.foot .wrap { padding-top: 48px; }
+.foot p { margin: 0; text-wrap: pretty; }
+.foot ul { list-style: none; margin: 0; padding: 0; }
+.foot-top { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 20px; }
+.foot-brand { grid-column: 1 / -1; display: grid; justify-items: start; gap: 14px; }
+.foot-brand .brand { font-size: 20px; }
+.foot-brand p { max-width: 34em; }
+.foot h2 { font-size: 15px; line-height: 1.4; letter-spacing: 0; margin: 0 0 8px; color: var(--text); }
+.foot nav a { display: inline-block; padding: 5px 0; line-height: 1.35; color: var(--muted); text-decoration: none; }
+.foot nav a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 4px; }
+
+.foot-install { display: grid; gap: 16px; margin: 40px 0; padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.foot-install-text { display: grid; justify-items: start; align-content: center; gap: 14px; }
+.foot-install [hidden] { display: none; }
+.foot-install details { margin: 0; background: var(--bg); align-self: start; }
+.foot-install summary { padding: 14px 16px; color: var(--text); }
+.foot-install li { padding: 10px 16px; border-top: 1px solid var(--line); }
+.foot-install li strong { display: block; color: var(--text); }
+/* Déjà installée : plus rien à proposer. */
+@media (display-mode: standalone) { .foot-install { display: none; } }
+
+.foot-end { display: grid; grid-template-columns: 1fr auto; column-gap: 20px; align-items: start; padding-top: 28px; border-top: 1px solid var(--line); }
+.foot-up { grid-row: 1 / span 2; grid-column: 2; display: grid; place-items: center; width: 52px; height: 52px; border: 1px solid var(--muted); border-radius: 50%; color: var(--text); }
+.foot-up:hover { color: var(--accent); border-color: var(--accent); }
+.foot-up:focus-visible { border-radius: 50%; }
+.foot .foot-notice { max-width: 46em; margin-top: 10px; }
+.foot .foot-sign { grid-column: 1 / -1; margin-top: 26px; color: var(--text); font-weight: 700; text-wrap: balance; }
+.foot-sign::before { content: ""; display: block; width: 44px; height: 4px; margin-bottom: 14px; border-radius: 2px; background: linear-gradient(90deg, var(--brand), var(--accent)); }
+@media (min-width: 720px) {
+  .foot-top { grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 36px 24px; }
+  .foot-install { grid-template-columns: 1fr 1fr; gap: 28px; padding: 24px; }
+  .foot-install details { align-self: center; }
+}
+@media (min-width: 1000px) {
+  .foot-top { grid-template-columns: 260px repeat(4, auto); }
+  .foot-brand { grid-column: auto; align-content: start; }
+}
 
 /* Application installée : encoche et barre d'état (iPhone). L'en-tête réserve
    la place une fois ; si un bandeau est affiché, c'est le premier bandeau

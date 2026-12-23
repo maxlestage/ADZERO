@@ -8,6 +8,7 @@
 const CACHE = 'adzero-{{CACHE}}';
 const PRECACHE = [
   './',
+  'mentions-legales.html',
   'offline.html',
   'style.css',
   'app.js',

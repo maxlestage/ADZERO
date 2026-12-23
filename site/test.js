@@ -3,7 +3,8 @@
 // lecture hors ligne, mise à jour (même avec le cache HTTP de GitHub Pages,
 // max-age=600, et dans deux onglets), page 404, bandeaux (encoche comptée une
 // fois, ancres sous l’en-tête réel), textes publics,
-// explication de l'installation sur iPhone, aucune requête extérieure.
+// pied de page de chaque page, explication de l'installation sur iPhone,
+// aucune requête extérieure.
 //
 //   site/build.sh dist && node site/test.js dist      (Playwright requis)
 const { chromium, devices } = require('playwright');
@@ -49,6 +50,9 @@ const ok = (c, m) => { if (!c) { console.log('ÉCHEC : ' + m); process.exitCode 
   const cdp = await context.newCDPSession(page);
   const manifest = await cdp.send('Page.getAppManifest');
   ok(manifest.errors.length === 0, 'manifeste sans erreur ' + JSON.stringify(manifest.errors));
+  // L'identité se lit depuis l'origine, commune à tous les sites de l'auteur : elle dit le dossier.
+  const identity = JSON.parse(manifest.data).id;
+  ok(new URL(identity, origin).href === base, 'identité de l’application propre au site ' + identity);
   const install = await cdp.send('Page.getInstallabilityErrors');
   ok(install.installabilityErrors.length === 0, 'installable (Chrome) ' + JSON.stringify(install.installabilityErrors));
   ok(await page.isVisible('#share'), 'bouton Partager visible');
@@ -91,10 +95,50 @@ const ok = (c, m) => { if (!c) { console.log('ÉCHEC : ' + m); process.exitCode 
   try {
     execFileSync('sh', [path.join(__dirname, 'build.sh'), rooted], { env: { ...process.env, SITE_URL: 'https://adzero.example' }, stdio: 'ignore' });
     const pages = ['404.html', 'offline.html'].map((f) => fs.readFileSync(path.join(rooted, f), 'utf8'));
-    ok(pages.every((h) => h.includes('href="/style.css"') && !h.includes('/ADZERO/')), 'SITE_URL à la racine : 404 et page hors ligne pointent vers /');
+    ok(pages.every((h) => h.includes('href="/style.css"') && !h.includes('="/ADZERO/')), 'SITE_URL à la racine : 404 et page hors ligne pointent vers /');
   } finally {
     fs.rmSync(rooted, { recursive: true, force: true });
   }
+  await page.goto(base);
+
+  // Pied de page : le même sur chaque page, avec des liens justes à toute profondeur.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const [name, title] of [['', 'ADZERO —'], ['mentions-legales.html', 'Mentions légales'], ['offline.html', 'Hors ligne'], ['404.html', 'Page introuvable']]) {
+    await page.goto(base + name);
+    const foot = await page.evaluate(() => {
+      const element = document.querySelector('footer.foot');
+      return {
+        text: element.textContent.replace(/\s+/g, ' '),
+        headings: [...element.querySelectorAll('nav')].map((nav) => document.getElementById(nav.getAttribute('aria-labelledby'))?.textContent),
+        inside: [...element.querySelectorAll('nav a')].map((a) => a.href).filter((href) => href.startsWith(location.origin)),
+      };
+    });
+    const wanted = ['© 2026 Maxime Nathan Lestage. Tous droits réservés.',
+      'ADZERO est un projet indépendant, sans lien avec Apple, Google ou Samsung. Les noms et marques cités appartiennent à leurs propriétaires.',
+      'Conçu et développé par Maxime Nathan Lestage', 'Sur l’écran d’accueil', 'Installer l’application'];
+    const missing = wanted.filter((t) => !foot.text.replace(/\u00a0/g, ' ').includes(t));
+    ok((await page.title()).startsWith(title) && missing.length === 0, `pied de page complet : ${title} ` + JSON.stringify(missing));
+    ok(foot.headings.join('|') === 'Le produit|Ressources|Du même auteur|Informations légales'
+      && foot.inside.length === 7 && foot.inside.every((href) => href.startsWith(base)), `pied de page : colonnes et liens du site : ${title}`);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.click('.foot-up');
+    await page.waitForFunction(() => window.scrollY === 0, null, { timeout: 5000 }).catch(() => {});
+    ok(await page.evaluate(() => window.scrollY === 0), `retour en haut de la page : ${title}`);
+  }
+  await page.emulateMedia({ reducedMotion: null });
+  // Bouton d'installation du pied : montré seulement quand le navigateur le propose.
+  await page.goto(base + 'mentions-legales.html');
+  await page.evaluate(() => {
+    const event = new Event('beforeinstallprompt', { cancelable: true });
+    event.prompt = () => { window.adzeroPrompted = true; };
+    event.userChoice = Promise.resolve({ outcome: 'accepted' });
+    window.dispatchEvent(event);
+  });
+  await page.click('.foot [data-install]');
+  await page.waitForSelector('.foot [data-install]', { state: 'hidden', timeout: 5000 });
+  ok(await page.evaluate(() => window.adzeroPrompted === true), 'pied de page : bouton d’installation');
+  // Les sites de l'auteur partagent l'origine, donc les caches : ceux des autres restent.
+  await page.evaluate(() => caches.open('autre-site'));
   await page.goto(base);
 
   // Hors ligne : la page et sa feuille de style viennent du cache.
@@ -160,6 +204,8 @@ const ok = (c, m) => { if (!c) { console.log('ÉCHEC : ' + m); process.exitCode 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(base + '?source=pwa');
   ok((await page.title()).startsWith('ADZERO'), 'accueil hors ligne depuis l’application installée (?source=pwa)');
+  await page.goto(base + 'mentions-legales.html');
+  ok((await page.textContent('h1')).includes('Mentions légales'), 'mentions légales lisibles hors ligne');
   await page.goto(base + 'jamais-vue');
   ok((await page.textContent('h1')).includes('Hors ligne'), 'page inconnue hors ligne : page de repli');
   await page.goto(base + 'a/b');
@@ -185,6 +231,9 @@ const ok = (c, m) => { if (!c) { console.log('ÉCHEC : ' + m); process.exitCode 
   const reloaded = await Promise.all([other.waitForEvent('load', { timeout: 5000 }), other.click('#reload')]).then(() => true, () => false);
   ok(reloaded && await other.evaluate(() => window.adzeroNext === true), 'second onglet : « Recharger » mène à la nouvelle version');
   await other.close();
+  const caches = await page.evaluate(() => window.caches.keys());
+  ok(caches.includes('autre-site') && caches.filter((key) => key.startsWith('adzero-')).length === 1,
+    'ancien cache effacé, caches des autres sites gardés ' + JSON.stringify(caches));
 
   // iPhone (Safari) : explication de l'installation, rendu et encoche.
   const phone = await browser.newContext({ ...devices['iPhone 13'] });
